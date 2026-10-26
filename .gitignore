@@ -1,0 +1,95 @@
+# -----------------------------------------------------------------------------
+# C++ / CMake / Ninja build output
+# -----------------------------------------------------------------------------
+/build/
+/build-*/
+/cmake-build-*/
+/out/build/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Testing/
+/compile_commands.json
+/Makefile
+/build.ninja
+/.ninja_deps
+/.ninja_log
+
+# Compiled objects, libraries and executables
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+
+# -----------------------------------------------------------------------------
+# Conda / Python (for optional dataset and evaluation scripts)
+# -----------------------------------------------------------------------------
+/.conda/
+/.venv/
+/venv/
+/env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# -----------------------------------------------------------------------------
+# VS Code / IDE: keep shareable config, not machine-specific settings
+# -----------------------------------------------------------------------------
+/.vscode/settings.json
+/.vscode/ipch/
+/.vscode/.browse.VC.db*
+/.idea/
+/.vs/
+*.swp
+*.swo
+*~
+.vscode/
+# -----------------------------------------------------------------------------
+# Large TUM RGB-D downloads and generated perception artifacts
+# Keep small, intentionally committed test fixtures outside these paths.
+# -----------------------------------------------------------------------------
+/data/
+/data/tum/*.tgz
+/data/tum/*.tar.gz
+/data/tum/*.zip
+/data/tum/rgbd_dataset_*/
+/data/processed/
+/data/cache/
+/outputs/
+/artifacts/
+/runs/
+/logs/
+/checkpoints/
+/models/checkpoints/
+
+# -----------------------------------------------------------------------------
+# Secrets and local machine configuration
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+# ONNX 
+/third_party/*
+/exports/*
+
+# Test folder
+/tests/*
+
+# Training folder
+/runs/*
