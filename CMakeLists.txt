@@ -1,0 +1,50 @@
+
+cmake_minimum_required(VERSION 3.20)
+
+project(vlm_guided_motion_planning LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(CTest)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Create an INTERFACE library named vmp_core.
+add_library(vlm_planning_core INTERFACE)
+
+target_compile_features(vlm_planning_core INTERFACE cxx_std_20)
+
+target_include_directories(vlm_planning_core INTERFACE 
+    "${PROJECT_SOURCE_DIR}/include"
+)
+
+function(enable_project_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+
+if(BUILD_TESTING)
+    # Create vmp_smoke_test from tests/smoke_test.cpp.
+    # add_executable(vlm_planning_smoke_test tests/smoke_test.cpp)
+    add_executable(vlm_planning_tests tests/vlm_planning_tests.cpp)
+    target_link_libraries(vlm_planning_tests PRIVATE vlm_planning_core)
+    enable_project_warnings(vlm_planning_tests)
+
+    set(VLM_PLANNING_TEST_NAMES
+        SmokeCpp20    
+    )
+    
+    
+    # Register it with CTest using add_test().
+    foreach(test_name IN LISTS VLM_PLANNING_TEST_NAMES)
+        add_test(NAME "${test_name}" COMMAND vlm_planning_tests "${test_name}")    
+    endforeach()
+    
+    
+endif()
