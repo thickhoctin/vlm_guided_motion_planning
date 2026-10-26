@@ -16,16 +16,16 @@ As of **2026-10-26**, before this documentation commit:
 `include/vlm_planning/common/units.h`  
 `src/units.cpp`
 
-No `tests/` files were present in the tracked GitHub tree. This is a major reproducibility discrepancy: locally reported CTest success cannot currently be reproduced from a clean clone of this GitHub revision.
+No `tests/` files are tracked. **This is the developer's explicit production-repository policy**, not a request to upload them. Local CTest results cannot be reproduced from a clean GitHub checkout without the separately retained test files.
 
 ## Verified source issues (line numbers are from GitHub at the SHA above)
 
 | Severity | Location | Root cause and consequence | Recommended next action |
 | --- | --- | --- | --- |
-| **Bug** | `.gitignore:91–92` (`/tests/*`) | All new files directly inside `tests/` are ignored; named tests are missing from GitHub | Remove this ignore entry (or narrow it to generated output), then add test sources intentionally |
-| **Bug** | `CMakeLists.txt:35` | Compiles `tests/vlm_planning_tests.cpp`, which is absent from GitHub; a clean clone cannot build with testing enabled | Track the runner and included test functions before claiming reproducibility |
-| **Bug** | `include/vlm_planning/common/units.h:6–12` | A header-defined `constexpr kmhToMps` returns `0.0`, not a speed conversion | Reconcile with local source and implement correctly in exactly one place |
-| **Warning** | `src/units.cpp:1–6` | Another `kmhToMps` definition exists and uses `#include "units.h"`, inconsistent with the current public include path | Prefer header-only `constexpr` for this small helper, or convert to one non-`constexpr` compiled definition; do not keep both |
+| **Accepted policy** | `.gitignore:91–92` (`/tests/*`) | New test files are ignored as intended, so they remain local | Respect local-only tests; note the loss of remote CI test reproducibility |
+| **Known build limitation** | `CMakeLists.txt:35` | The test executable refers to intentionally untracked files | Configure clean production checkouts with `-DBUILD_TESTING=OFF`; run CTest locally with local files present |
+| **Bug (updated main)** | `include/vlm_planning/common/units.h:6–8` | At GitHub `02aa835`, the header declares `constexpr kmhToMps` without providing its definition; callers cannot rely on the definition being available | Choose one implementation strategy and test it locally; avoid duplicating this function |
+| **Warning** | `src/units.cpp:1–6` | The function definition lives in a separate `.cpp` that the INTERFACE-only target does not compile; it also includes `"units.h"` rather than the public include path | Prefer one header-only `constexpr` definition, or switch to a compiled target with a non-`constexpr` header declaration |
 | **Warning** | `CMakeLists.txt:15–21` | `vlm_planning_core` is an INTERFACE target; `src/units.cpp` is not compiled into any target | Decide whether the library is header-only (then remove/ignore the duplicate implementation) or compiled STATIC |
 | **Improvement** | `CMakeLists.txt:8,12` | `CMAKE_CXX_EXTENSIONS OFF` is set twice | Delete the duplicate setting when cleaning CMake |
 | **Improvement** | `CMakeLists.txt:14,33,44` | Legacy `vmp` naming persists in comments | Use `vlm_planning` consistently |
@@ -34,20 +34,19 @@ No code was modified by creating these documentation files. These findings are a
 
 ## What is implemented versus planned?
 
-**Present in GitHub source:** a CMake C++20 scaffold, an INTERFACE core target, unit conversion declarations/definitions in conflicting locations, and documentation root README.
+**Present in GitHub source:** a CMake C++20 scaffold, an INTERFACE core target, a `constexpr` units declaration and a separate uncompiled source definition, and the root README. The newest inspected source commit is `02aa835` (2026-10-26).
 
-**Local-only / not yet inspected in connected repo:** `tests/vlm_planning_tests.cpp`, `tests/p20_test_functions.inc`, successful `SmokeCpp20` runner, and any newer unit test changes.
+**Intentionally local-only / not inspected in connected repo:** `tests/vlm_planning_tests.cpp`, `tests/p20_test_functions.inc`, successful `SmokeCpp20` runner, and any newer unit test changes.
 
 **Planned, not implemented:** C++ vehicle state and bicycle dynamics, trajectory candidates/collision checker/safety layer/controller, CARLA adapter, simulator install, VLM model/adapter, benchmarks, research results.
 
 ## Build invariant
 
-A new engineer should eventually be able to clone `main` and execute:
+For the **production-only** source tree, use:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
 cmake --build build -j2
-ctest --test-dir build --output-on-failure
 ```
 
-As of the audited snapshot, this invariant is **not satisfied** for `BUILD_TESTING=ON` because test files are absent. Do not claim an automated CI or clean-clone build passed until new evidence is recorded.
+The local named CTest suite is intentionally maintained outside GitHub and can only be executed in the developer's WSL checkout containing its private test files. No remote CI pass is claimed. This separation limits reproducibility, and may be reconsidered only if the developer asks.

@@ -24,7 +24,7 @@ Decisions made or proposed as of 2026-10-26. This is a living record: capture al
 
 ## ADR-006 — Named-test runner
 
-**Accepted; local pass reported.** Model testing on the previous `scene_core_tests.cpp` pattern: `vlm_planning_tests`, CTest registry, milestone `p2x_test_functions.inc`, helper `check()`. Current GitHub checkout is missing those test files (see PROJECT_STATE.md). We will resolve the Git tracking issue before claiming reproducibility.
+**Accepted; local pass reported.** Model testing on the previous `scene_core_tests.cpp` pattern: `vlm_planning_tests`, CTest registry, milestone `p2x_test_functions.inc`, helper `check()`. Test source stays **local-only** by explicit developer preference; GitHub CI cannot run the local named tests without that source.
 
 ## ADR-007 — No duplicate code
 
@@ -37,3 +37,7 @@ Decisions made or proposed as of 2026-10-26. This is a living record: capture al
 ## ADR-009 — Docs as session handoff
 
 **Accepted.** Keep `docs/PROGRESS.md`, `docs/PROJECT_STATE.md` and `docs/SESSION_HANDOFF.md` current after every confirmed milestone. Changes to roadmap require recording rationale.
+
+## ADR-010 — Local-only C++ tests
+
+**Accepted by explicit developer request, 2026-10-26.** Do not upload `tests/` to the production GitHub repository. Continue local testing on WSL2; clean production checkouts must use `-DBUILD_TESTING=OFF` until the build design is refined. Tradeoff: independent developers and CI cannot reproduce local unit test evidence directly from GitHub. Do not misrepresent a local pass as remote CI verification.

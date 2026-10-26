@@ -2,7 +2,7 @@
 
 Updated: **2026-10-26** (Europe/Berlin)  
 Repository: `thickhoctin/vlm_guided_motion_planning`  
-Curriculum phase: **P2.0 — Foundations**; current lesson: **P2.0.2C — unit contracts and verification**.
+Curriculum phase: **P2.0 — Foundations**; current lesson: **P2.0.2D — coordinate-frame conventions**; unit-implementation verification remains open..
 
 This directory is the project handoff and research-engineering record. The project is a separate continuation of the existing C++ Bootcamp and of `thickhoctin/material_aware_embodied_ai`. It is **not** a replacement for the original repository.
 
@@ -26,7 +26,7 @@ This directory is the project handoff and research-engineering record. The proje
 - **Locally reported**: terminal output or screenshots shared by the developer, but not independently reproduced in this environment.
 - **Planned**: not yet implemented or tested. Do not infer completion from a roadmap entry or scaffold.
 - Test names being registered do **not** prove the tests execute successfully.
-- The GitHub baseline currently lacks tracked `tests/` files even though the developer has run tests locally. See [PROJECT_STATE.md](PROJECT_STATE.md).
+- The developer explicitly keeps test sources **local-only**, not in this production GitHub repo. A clean remote checkout cannot reproduce the local named CTest suite without those local files; see [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Working agreement
 

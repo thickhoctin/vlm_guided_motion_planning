@@ -14,13 +14,13 @@ Goal: isolated, testable C++20 foundation with a documented plan for CARLA.
 | --- | --- | --- |
 | P2.0.1 | Read-only source audit of prior `material_aware_embodied_ai`; reuse decisions | GitHub baseline audited; newer local changes acknowledged |
 | P2.0.2A | New repo, C++20 CMake configuration, a compiling smoke test | Local build + smoke CTest reported passed |
-| P2.0.2B | Single named-test executable using `.inc` files and CTest registry | Local named test reported passed; files not tracked remotely |
-| P2.0.2C | Units contracts, conversion tests, one authoritative function definition | **Current** — not fully verified |
-| P2.0.2D | Coordinate frames, handedness, timing, error contracts, interface diagrams | Not started |
+| P2.0.2B | Single named-test executable using `.inc` files and CTest registry | Local named test reported passed; test files intentionally local-only |
+| P2.0.2C | Units contracts, conversion tests, one authoritative function definition | Verification deferred; current remote implementation not build-linked |
+| P2.0.2D | Coordinate frames, handedness, timing, error contracts, interface diagrams | **Current** — teaching started |
 | P2.0.3 | CARLA packaged server on Windows, WSL2 client, RGB camera and test tick | Not started |
-| P2.0.4 | CMake warnings/sanitizers, deterministic tests, clean-clone and setup guide | Not started |
+| P2.0.4 | Warnings/sanitizers, local deterministic tests, and production build instructions | Not started |
 
-Gate: clean reproducible build, all expected test source tracked, named CTest cases passing, coordinate and unit contracts reviewed, and CARLA client/server smoke exercise before claiming full P2.0 completion.
+Gate: clean **production** build with `-DBUILD_TESTING=OFF`, **local-only** named CTest cases passing when local test sources are present, reviewed unit/frame contracts, and CARLA client/server smoke exercise. Do not claim remote CI tests are reproducible while test sources are intentionally not uploaded.
 
 ## P2.1 — Vehicle dynamics
 

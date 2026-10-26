@@ -20,7 +20,7 @@
 - CMake registers one CTest entry per name using `foreach` and `add_test(NAME ... COMMAND vlm_planning_tests "...")`.
 - Make sure CMake's list of test names matches the C++ registry. Prefer `std::to_array<TestCase>(...)` for an automatically deduced count.
 - Unknown test names should return nonzero; caught exceptions should print a useful message and fail the test.
-- **Do not ignore `tests/` in Git**. The audited `.gitignore` does; fixing it and committing all test sources is the next reproducibility task.
+- **Developer-approved policy:** tests remain **local-only**; do not upload files under `tests/` to the production repo. This sacrifices clean-clone CTest and remote CI reproducibility, which must be disclosed honestly.
 
 ## Local test commands
 
@@ -31,7 +31,7 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build -R '^SmokeCpp20$' --output-on-failure
 ```
 
-These are target commands; a clean GitHub checkout cannot currently build the named tests because source files are missing. See [PROJECT_STATE.md](PROJECT_STATE.md).
+These commands run in the developer's **local** WSL checkout where test files exist. For a clean production checkout use `cmake -S . -B build -DBUILD_TESTING=OFF` before building; this policy intentionally keeps tests off GitHub. See [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Mandatory review format
 
