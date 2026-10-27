@@ -44,6 +44,47 @@ if(BUILD_TESTING)
         BicycleAcceleration
         BicycleInvalidWheelbase
         BicycleInvalidTime
+
+        TrajectoryZeroSteps
+        TrajectoryStraight
+        TrajectoryBraking
+        TrajectoryTurning
+        TrajectoryInvalidTime
+        
+        MidpointAccelerationFromRest
+        MidpointBrakingAtHeading
+        MidpointTurningAccuracy
+        MidpointInvalidWheelbase
+        MidpointInvalidTime
+        
+        TrajectoryEulerDefault
+        TrajectoryMidpointAcceleration
+        TrajectoryMidpointBraking
+        TrajectoryMidpointCircularArc
+        TrajectoryMidpointInvalidTime
+
+        BicycleSteeringBoundary
+        BicycleSteeringOutOfRange
+        BicycleAccelerationBoundaries
+        BicycleAccelerationOutOfRange
+        BicycleInvalidLimitConfiguration
+        TrajectoryRejectsUnsafeControl
+        
+        BicycleInvalidMaxSpeed
+        BicycleStateSpeedOutOfRange
+        BicycleMaxSpeedBoundary
+        BicycleRejectsOverspeed
+        BicycleStopsWithinStep
+        BicycleStoppedRemainsStationary
+        TrajectoryStopsAndStaysStopped
+
+        ControlSequenceEmpty
+        ControlSequenceAccelerateThenBrake
+        ControlSequenceSteerThenStraight
+        ControlSequenceMatchesConstant
+        ControlSequenceRejectsInvalidControl
+        ControlSequenceStopsThenAccelerates
+
     )
     
     
