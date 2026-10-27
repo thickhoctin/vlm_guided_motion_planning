@@ -12,11 +12,12 @@ include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Create an INTERFACE library named vmp_core.
-add_library(vlm_planning_core INTERFACE)
+add_library(vlm_planning_core STATIC
+    src/bicycle_model.cpp)
 
 target_compile_features(vlm_planning_core INTERFACE cxx_std_20)
 
-target_include_directories(vlm_planning_core INTERFACE 
+target_include_directories(vlm_planning_core PUBLIC 
     "${PROJECT_SOURCE_DIR}/include"
 )
 
@@ -37,7 +38,12 @@ if(BUILD_TESTING)
     enable_project_warnings(vlm_planning_tests)
 
     set(VLM_PLANNING_TEST_NAMES
-        SmokeCpp20    
+        SmokeCpp20
+        BicycleStraight
+        BicycleTurning
+        BicycleAcceleration
+        BicycleInvalidWheelbase
+        BicycleInvalidTime
     )
     
     
