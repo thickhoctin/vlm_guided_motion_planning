@@ -14,7 +14,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Create an INTERFACE library named vmp_core.
 add_library(vlm_planning_core STATIC
     src/bicycle_model.cpp
-    src/control_sampling.cpp)
+    src/control_sampling.cpp
+    src/candidate_trajectories.cpp
+    src/collision_check.cpp
+    src/trajectory_scoring.cpp
+    src/planner.cpp
+    )
 
 target_compile_features(vlm_planning_core INTERFACE cxx_std_20)
 
@@ -99,7 +104,68 @@ if(BUILD_TESTING)
         ControlGridEmptyInputs
         ControlGridPreservesDuplicates
         ControlGridRejectsNonFinite
+        
+        CandidateRolloutTwoControls
+        CandidateRolloutPreservesOrder
+        CandidateRolloutEmpty
+        CandidateRolloutMatchesSimulator
+        CandidateRolloutRejectsInvalidControl
+        CandidateRolloutRejectsFutureOverspeed
 
+        CandidateFilterMixed
+        CandidateFilterPreservesOrder
+        CandidateFilterEmpty
+        CandidateFilterAllRejected
+        CandidateFilterFutureOverspeed
+        CandidateFilterSteeringRate
+        CandidateFilterMatchesSimulator
+        CandidateFilterBadRequest
+        
+        CollisionDirectHit
+        CollisionClear
+        CollisionBetweenStates
+        CollisionTangent
+        CollisionEndpointClamp
+        CollisionStationary
+        CollisionMultipleObstacles
+        CollisionEmptyObstacles
+        CollisionInvalidInputs
+        
+        CandidateCollisionMixed
+        CandidateCollisionBetweenStates
+        CandidateCollisionTangent
+        CandidateCollisionAllRejected
+        CandidateCollisionPreservesDynamicsReason
+        CandidateCollisionEmptyObstacles
+        CandidateCollisionInvalidGeometry
+        CandidateCollisionEmptyCandidates
+        
+        ScoreSelectsClosestGoal
+        ScoreTargetSpeedTradeoff
+        ScoreSteeringEffort
+        ScoreTieBreakFirst
+        ScoreNoFeasible
+        ScoreInvalidConfiguration
+        ScoreInvalidFeasibleState
+        ScoreAfterCollisionFiltering
+        
+        PlannerSelectsFeasible
+        PlannerNoCandidates
+        PlannerAllCollide
+        PlannerAllDynamicsRejected
+        PlannerPreservesOriginalIndex
+        PlannerTieBreakFirst
+        PlannerInvalidScoreEmpty
+        PlannerInvalidGeometryEmpty
+        
+        FallbackBrakesToStop
+        FallbackBlockedByObstacle
+        FallbackHoldsSteering
+        PlannerFallbackNotNeeded
+        PlannerFallbackNoCandidates
+        PlannerFallbackAfterCollision
+        PlannerFallbackAlsoRejected
+        FallbackInvalidBrakingParameter
     )
     
     
