@@ -1,0 +1,53 @@
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "vlm_planning/planning/trajectory_scoring.h"
+
+namespace vlm_planning {
+
+enum class PlannerStatus {
+    TrajectorySelected,
+    NoCandidates,
+    NoFeasibleTrajectory
+};
+
+struct PlannerResult {
+    PlannerStatus status{PlannerStatus::NoCandidates};
+
+    std::optional<std::size_t> selected_index{};
+
+    std::vector<CandidateEvaluation> evaluations{};
+
+    // Evaluated only when normal trajectory selection fails.
+    std::optional<CandidateEvaluation> braking_fallback{};
+};
+
+[[nodiscard]]
+PlannerResult planMotion(
+    const BicycleState& initial_state,
+    std::span<const BicycleControl> candidate_controls,
+    const BicycleParams& params,
+    std::size_t steps,
+    double dt_s,
+    std::span<const CircleObstacle> obstacles,
+    double ego_radius_m,
+    const TrajectoryScoreConfig& score_config,
+    IntegrationMethod method = IntegrationMethod::Midpoint
+);
+
+[[nodiscard]]
+CandidateEvaluation evaluateBrakingFallback(
+    const BicycleState& initial_state,
+    const BicycleParams& params,
+    std::size_t steps,
+    double dt_s,
+    std::span<const CircleObstacle> obstacles,
+    double ego_radius_m,
+    IntegrationMethod method = IntegrationMethod::Midpoint
+);
+} // namespace vlm_planning
