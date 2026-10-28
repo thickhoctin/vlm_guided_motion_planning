@@ -68,18 +68,17 @@ void validateBicycleInputs(
     }
 
     // validate state.sterring_rad
-    if(!std::isfinite(state.steering_rad) || std::abs(state.steering_rad) >= params.max_abs_steering_rad){
+    if(!std::isfinite(state.steering_rad) || std::abs(state.steering_rad) > params.max_abs_steering_rad){
         throw std::invalid_argument("Invalid steering rad");
     }
+    float tolerance = 1e-12;
     if(params.max_steering_rate_radps.has_value()){
         if(!std::isfinite(params.max_steering_rate_radps.value()) || params.max_steering_rate_radps <= 0.0){
             throw std::invalid_argument("Invalid maximum steering rate limit");
-    }
-    }
-    
-    float tolerance = 1e-12;
-    if(std::abs(control.steering_rad - state.steering_rad) - params.max_steering_rate_radps.value() * dt_s > tolerance){
-        throw std::invalid_argument("Excessive changes");
+        }
+        if(std::abs(control.steering_rad - state.steering_rad) - params.max_steering_rate_radps.value() * dt_s > tolerance){
+            throw std::invalid_argument("Excessive changes");
+        }
     }
 }
 
@@ -141,36 +140,14 @@ std::vector<BicycleState> simulateBicycleTrajectory(
     double dt_s,
     IntegrationMethod method
 ) {
-    std::vector<BicycleState> trajectory;
-
-    // Allocate space for the initial state and all future states.
-    trajectory.reserve(steps + 1);
-    BicycleState next{};
-    // Store the initial state as the first trajectory element.
-    trajectory.push_back(initial_state);
-    for (std::size_t i = 0; i < steps; ++i) {
-        // Retrieve the most recent state from trajectory.
-        BicycleState& recent = trajectory.back();
-        // Use your existing stepBicycleEuler() to compute
-        // the next state.
-        switch (method)
-        {
-        case IntegrationMethod::Euler:
-            next = stepBicycleEuler(recent, control,params,dt_s);
-            break;
-        case  IntegrationMethod::Midpoint:
-            next = stepBicycleMidpoint(recent, control, params, dt_s);
-            break;
-        default:
-            throw std::invalid_argument("Unknow integration method");
-            break;
-        }
-        // TODO 4:
-        // Append the new state to trajectory.
-        trajectory.push_back(next);
-    }
-
-    return trajectory;
+    std::vector<BicycleControl> repeated_controls(steps, control);
+    return simulateBicycleTrajectory(
+        initial_state,
+        std::span<const BicycleControl>{repeated_controls},
+        params,
+        dt_s,
+        method
+    );
 }
 
 BicycleState stepBicycleMidpoint(
