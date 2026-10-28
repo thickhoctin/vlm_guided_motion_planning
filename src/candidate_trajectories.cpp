@@ -108,4 +108,79 @@ std::vector<CandidateEvaluation> evaluateCandidateTrajectories(
     return evaluations;
 }
 
+std::vector<CandidateEvaluation> evaluateCandidateTrajectories(
+    const BicycleState& initial_state,
+    std::span<const BicycleControl> candidate_controls,
+    const BicycleParams& params,
+    std::size_t steps,
+    double dt_s,
+    std::span<const CircleObstacle> obstacles,
+    double ego_radius_m,
+    IntegrationMethod method
+) {
+    // Shared collision configuration must be valid,
+    // even when there are no candidates.
+    if (!std::isfinite(ego_radius_m) ||
+        ego_radius_m <= 0.0) {
+        throw std::invalid_argument(
+            "Invalid ego collision radius"
+        );
+    }
+
+    for (const CircleObstacle& obstacle : obstacles) {
+        if (!std::isfinite(obstacle.x_m) ||
+            !std::isfinite(obstacle.y_m) ||
+            !std::isfinite(obstacle.radius_m) ||
+            obstacle.radius_m <= 0.0) {
+            throw std::invalid_argument(
+                "Invalid obstacle geometry"
+            );
+        }
+    }
+
+    // Reuse the existing dynamics feasibility evaluation.
+    auto evaluations = evaluateCandidateTrajectories(
+        initial_state,
+        candidate_controls,
+        params,
+        steps,
+        dt_s,
+        method
+    );
+
+    for (CandidateEvaluation& evaluation : evaluations) {
+
+        // TODO 1:
+        // If the candidate is already infeasible,
+        // skip collision checking using 'continue'.
+        //
+        // Hint: evaluation.feasible()
+        if(!evaluation.feasible()){
+            continue;
+        }
+        // TODO 2:
+        // Call trajectoryCollidesWithCircles()
+        // using:
+        //   *evaluation.states
+        //   obstacles
+        //   ego_radius_m
+        bool collided = trajectoryCollidesWithCircles(
+            *evaluation.states,
+            obstacles,
+            ego_radius_m
+        );
+        // TODO 3:
+        // If a collision is detected:
+        //   evaluation.states.reset();
+        //   evaluation.rejection_reason =
+        //       "Static obstacle collision";
+        if(collided){
+            evaluation.states.reset();
+            evaluation.rejection_reason = "Static obstacle collision";
+        }
+    }
+
+    return evaluations;
+}
+
 } // namespace vlm_planning
