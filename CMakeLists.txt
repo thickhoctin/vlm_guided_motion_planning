@@ -13,7 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Create an INTERFACE library named vmp_core.
 add_library(vlm_planning_core STATIC
-    src/bicycle_model.cpp)
+    src/bicycle_model.cpp
+    src/control_sampling.cpp)
 
 target_compile_features(vlm_planning_core INTERFACE cxx_std_20)
 
@@ -35,7 +36,7 @@ if(BUILD_TESTING)
     # add_executable(vlm_planning_smoke_test tests/smoke_test.cpp)
     add_executable(vlm_planning_tests tests/vlm_planning_tests.cpp)
     target_link_libraries(vlm_planning_tests PRIVATE vlm_planning_core)
-    enable_project_warnings(vlm_planning_tests)
+    enable_project_warnings(vlm_planning_core)
 
     set(VLM_PLANNING_TEST_NAMES
         SmokeCpp20
@@ -84,6 +85,20 @@ if(BUILD_TESTING)
         ControlSequenceMatchesConstant
         ControlSequenceRejectsInvalidControl
         ControlSequenceStopsThenAccelerates
+        
+        SteeringRateBoundary
+        SteeringRateRejectsJump
+        SteeringRateSequenceAllowed
+        SteeringRateSequenceRejected
+        SteeringRateInvalidConfiguration
+        SteeringRateInitialState
+        SteeringStateInvalid
+        
+        ControlGridSixOptions
+        ControlGridSingleOption
+        ControlGridEmptyInputs
+        ControlGridPreservesDuplicates
+        ControlGridRejectsNonFinite
 
     )
     
