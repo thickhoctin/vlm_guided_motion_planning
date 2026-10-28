@@ -1,0 +1,138 @@
+
+#include "vlm_planning/safety/collision_check.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace vlm_planning {
+
+namespace {
+
+bool segmentOverlapsCircle(
+    const BicycleState& a,
+    const BicycleState& b,
+    const CircleObstacle& obstacle,
+    double ego_radius_m
+) {
+    const double dx = b.x_m - a.x_m;
+    const double dy = b.y_m - a.y_m;
+
+    const double length_squared =
+        dx * dx + dy * dy;
+
+    double t = 0.0;
+
+    if (length_squared > 0.0) {
+        // TODO 1:
+        // Calculate the projection parameter:
+        // ((obstacle.x_m - a.x_m) * dx
+        //  + (obstacle.y_m - a.y_m) * dy)
+        // / length_squared
+        double t_raw = ((obstacle.x_m - a.x_m) * dx + (obstacle.y_m - a.y_m) * dy) /
+            length_squared;
+        // TODO 2:
+        // Clamp the projection to [0.0, 1.0]
+        // using std::clamp().
+        // Store the result in t.
+        t = std::clamp(t_raw, 0.0, 1.0);
+    }
+
+    // TODO 3:
+    // Calculate the closest point:
+    // closest_x = a.x_m + t * dx
+    // closest_y = a.y_m + t * dy
+    const double closest_x = a.x_m + t * dx;
+    const double closest_y = a.y_m + t * dy;
+    const double diff_x = closest_x - obstacle.x_m;
+    const double diff_y = closest_y - obstacle.y_m;
+    // TODO 4:
+    // Calculate squared distance from closest point
+    // to obstacle center.
+    //
+    // Calculate combined radius:
+    // ego_radius_m + obstacle.radius_m
+    //
+    // Return true when:
+    // distance_squared <= combined_radius * combined_radius
+    const double distance_squared = diff_x * diff_x + diff_y * diff_y;
+    const double combined_radius = ego_radius_m + obstacle.radius_m;
+    if(distance_squared <= combined_radius * combined_radius){
+        return true;
+    }
+    return false;
+}
+
+} // anonymous namespace
+
+bool trajectoryCollidesWithCircles(
+    std::span<const BicycleState> states,
+    std::span<const CircleObstacle> obstacles,
+    double ego_radius_m
+) {
+    if (!std::isfinite(ego_radius_m) ||
+        ego_radius_m <= 0.0) {
+        throw std::invalid_argument("Invalid ego radius");
+    }
+
+    if (states.empty()) {
+        throw std::invalid_argument("Empty trajectory");
+    }
+
+    for (const BicycleState& state : states) {
+        if (!std::isfinite(state.x_m) ||
+            !std::isfinite(state.y_m)) {
+            throw std::invalid_argument(
+                "Invalid trajectory position"
+            );
+        }
+    }
+
+    for (const CircleObstacle& obstacle : obstacles) {
+        if (!std::isfinite(obstacle.x_m) ||
+            !std::isfinite(obstacle.y_m) ||
+            !std::isfinite(obstacle.radius_m) ||
+            obstacle.radius_m <= 0.0) {
+            throw std::invalid_argument(
+                "Invalid obstacle geometry"
+            );
+        }
+    }
+
+    // TODO 5:
+    // For every obstacle:
+    //   - If states.size() == 1:
+    //       Test the segment from states.front()
+    //       to itself.
+    //
+    //   - Otherwise:
+    //       Iterate through consecutive states:
+    //       states[i - 1] -> states[i]
+    //
+    //   - Call segmentOverlapsCircle().
+    //   - Return true immediately when a collision is found.
+
+    // No collisions found.
+    for(const auto& obstacle : obstacles){
+        if(states.size() == 1){
+            if(segmentOverlapsCircle(states.front(), states.front(), obstacle, ego_radius_m)){
+                return true;
+            };
+        }
+        else{
+            for(std::size_t i = 1; i <states.size(); ++i){
+                if(segmentOverlapsCircle(
+                    states[i-1],
+                    states[i],
+                    obstacle,
+                    ego_radius_m
+                )){
+                    return true;
+                };
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace vlm_planning
