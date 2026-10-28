@@ -1,14 +1,14 @@
 
 #pragma once
+
+
 #include <cstddef>
 #include <vector>
 #include <array>
 #include <cmath>
 #include <exception>
-#include <iostream>
 #include <span>
-#include <string_view>
-#include <span>
+
 #include <optional>
 
 namespace vlm_planning {
