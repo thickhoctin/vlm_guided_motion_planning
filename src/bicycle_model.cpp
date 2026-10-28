@@ -66,6 +66,21 @@ void validateBicycleInputs(
     if (v_next > params.max_speed_mps){
         throw std::invalid_argument("Command accelerates the vehicle beyond max speed");
     }
+
+    // validate state.sterring_rad
+    if(!std::isfinite(state.steering_rad) || std::abs(state.steering_rad) >= params.max_abs_steering_rad){
+        throw std::invalid_argument("Invalid steering rad");
+    }
+    if(params.max_steering_rate_radps.has_value()){
+        if(!std::isfinite(params.max_steering_rate_radps.value()) || params.max_steering_rate_radps <= 0.0){
+            throw std::invalid_argument("Invalid maximum steering rate limit");
+    }
+    }
+    
+    float tolerance = 1e-12;
+    if(std::abs(control.steering_rad - state.steering_rad) - params.max_steering_rate_radps.value() * dt_s > tolerance){
+        throw std::invalid_argument("Excessive changes");
+    }
 }
 
 double effectiveMotionDuration(
@@ -114,6 +129,7 @@ BicycleState stepBicycleEuler(
     // TODO 4:
     // Update next.speed_mps using acceleration.
     next.speed_mps += control.acceleration_mps2*motion_dt_s;
+    next.steering_rad = control.steering_rad;
     return next;
 }
 
@@ -191,7 +207,7 @@ BicycleState stepBicycleMidpoint(
     // TODO 7:
     // Calculate next.speed_mps.
     next.speed_mps += control.acceleration_mps2 * motion_dt_s;
-
+    next.steering_rad = control.steering_rad;
     return next;
 }
 
