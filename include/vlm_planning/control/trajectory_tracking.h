@@ -1,0 +1,59 @@
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "vlm_planning/dynamics/bicycle_model.h"
+
+namespace vlm_planning {
+
+// Select a forward waypoint for Pure Pursuit.
+// Returns an index into the original trajectory.
+[[nodiscard]]
+std::optional<std::size_t> selectLookaheadWaypoint(
+    std::span<const BicycleState> trajectory,
+    const BicycleState& ego_state,
+    double lookahead_distance_m
+);
+
+// Calculate a bounded longitudinal acceleration.
+// speed_gain has units 1/s.
+[[nodiscard]]
+double computeLongitudinalAcceleration(
+    const BicycleState& ego_state,
+    double target_speed_mps,
+    const BicycleParams& params,
+    double speed_gain,
+    double dt_s
+);
+
+enum class TrackingStatus {
+    CompletedHorizon,
+    NoForwardWaypoint
+};
+
+struct ClosedLoopTrackingResult {
+    std::vector<BicycleState> states{};
+    std::vector<BicycleControl> controls{};
+
+    TrackingStatus status{
+        TrackingStatus::NoForwardWaypoint
+    };
+};
+
+[[nodiscard]]
+ClosedLoopTrackingResult simulateClosedLoopTracking(
+    const BicycleState& initial_state,
+    std::span<const BicycleState> reference_path,
+    const BicycleParams& params,
+    std::size_t steps,
+    double dt_s,
+    double lookahead_distance_m,
+    double speed_gain,
+    IntegrationMethod method = IntegrationMethod::Midpoint
+);
+
+} // namespace vlm_planning
