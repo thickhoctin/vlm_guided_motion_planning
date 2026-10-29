@@ -1,0 +1,169 @@
+
+#include "vlm_planning/adapters/carla/carla_bridge.h"
+
+#include "vlm_planning/adapters/carla/carla_adapter.h"
+#include "vlm_planning/control/pure_pursuit.h"
+#include "vlm_planning/control/trajectory_tracking.h"
+
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
+extern "C" int vlm_carla_control_step(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    VlmCarlaAckermannC* output
+) {
+    if (output == nullptr) {
+        return 2;
+    }
+
+    *output = VlmCarlaAckermannC{};
+
+    if (observation == nullptr ||
+        config == nullptr ||
+        (waypoint_count > 0 && waypoints == nullptr)) {
+        return 2;
+    }
+
+    try {
+        if (!std::isfinite(config->steering_rate_radps) ||
+            config->steering_rate_radps < 0.0) {
+            throw std::invalid_argument(
+                "Invalid steering-rate configuration"
+            );
+        }
+
+        vlm_planning::BicycleParams params{};
+        params.wheelbase_m = config->wheelbase_m;
+        params.max_abs_steering_rad =
+            config->max_abs_steering_rad;
+        params.max_acceleration_mps2 =
+            config->max_acceleration_mps2;
+        params.max_braking_mps2 =
+            config->max_braking_mps2;
+        params.max_speed_mps =
+            config->max_speed_mps;
+
+        if (config->steering_rate_radps > 0.0) {
+            params.max_steering_rate_radps =
+                config->steering_rate_radps;
+        }
+
+        const vlm_planning::CarlaEgoObservation2D carla_ego{
+            observation->x_m,
+            observation->y_m,
+            observation->yaw_deg,
+            observation->velocity_x_mps,
+            observation->velocity_y_mps,
+            observation->steering_rad_right
+        };
+
+        const auto ego =
+            vlm_planning::carlaObservationToBicycleState(
+                carla_ego,
+                config->rear_axle_offset_m
+            );
+
+        std::vector<vlm_planning::BicycleState> reference;
+        reference.reserve(waypoint_count);
+
+        for (size_t i = 0; i < waypoint_count; ++i) {
+            const auto& wp = waypoints[i];
+
+            if (!std::isfinite(wp.speed_mps) ||
+                wp.speed_mps < 0.0 ||
+                wp.speed_mps > params.max_speed_mps) {
+                throw std::invalid_argument(
+                    "Invalid waypoint speed"
+                );
+            }
+
+            // TODO 1:
+            // Convert CARLA waypoint coordinates to
+            // the planner's right-handed frame.
+            //
+            // x_planner = wp.x_m
+            // y_planner = -wp.y_m
+            //
+            // Append BicycleState containing:
+            // x_planner, y_planner,
+            // yaw_rad = 0.0,
+            // speed_mps = wp.speed_mps
+            reference.push_back(vlm_planning::BicycleState{wp.x_m, -wp.y_m, 0.0, wp.speed_mps});
+        }
+
+        // Reuse your existing lookahead selector.
+        const auto index =
+            vlm_planning::selectLookaheadWaypoint(
+                reference,
+                ego,
+                config->lookahead_distance_m
+            );
+
+        if (!index.has_value()) {
+            return 1;
+        }
+
+        const auto& target = reference[*index];
+
+        // TODO 2:
+        // Calculate steering using:
+        // vlm_planning::computePurePursuitSteering()
+        //
+        // Arguments:
+        // ego, target, params, config->dt_s
+        const double steering = vlm_planning::computePurePursuitSteering(
+            ego,
+            target,
+            params,
+            config->dt_s
+        );
+        // TODO 3:
+        // Calculate acceleration using:
+        // vlm_planning::computeLongitudinalAcceleration()
+        //
+        // Arguments:
+        // ego, target.speed_mps, params,
+        // config->speed_gain, config->dt_s
+        const double accel = vlm_planning::computeLongitudinalAcceleration(
+            ego,
+            target.speed_mps,
+            params,
+            config->speed_gain,
+            config->dt_s
+        );
+        // TODO 4:
+        // Construct BicycleControl{steering, acceleration}.
+        //
+        // Pass it to the existing:
+        // bicycleControlToCarlaAckermann()
+        //
+        // Store the resulting CarlaAckermannCommand.
+        const auto command = vlm_planning::bicycleControlToCarlaAckermann(
+            ego,
+            vlm_planning::BicycleControl{steering, accel},
+            params,
+            config->dt_s
+        );
+        // TODO 5:
+        // Copy the calculated Ackermann command
+        // into *output:
+        //
+        // steer_rad_right
+        // steer_speed_radps
+        // speed_mps
+        // acceleration_mps2
+        output->steer_rad_right = command.steer_rad_right;
+        output->steer_speed_radps = command.steer_speed_radps;
+        output->speed_mps = command.speed_mps;
+        output->acceleration_mps2 = command.acceleration_mps2;
+        return 0;
+
+    } catch (...) {
+        // Never allow C++ exceptions across a C ABI.
+        return 2;
+    }
+}
