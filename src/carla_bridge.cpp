@@ -132,13 +132,13 @@ extern "C" int vlm_carla_control_step(
             if(!metrics.has_value()){
                 throw std::invalid_argument("Stopping profile requires a path");
             }
-        }
-        requested_speed_mps = vlm_planning::computeStopApproachSpeedLimit(
+            requested_speed_mps = vlm_planning::computeStopApproachSpeedLimit(
             metrics->remaining_distance_m,
             target.speed_mps,
             config->approach_deceleration_mps2,
             config->stop_buffer_m
-        );
+            );
+        }
 
         // TODO 2:
         // Calculate steering using:

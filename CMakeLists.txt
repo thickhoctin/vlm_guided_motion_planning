@@ -240,6 +240,17 @@ if(BUILD_TESTING)
         BridgeBrake
         BridgeNoForwardWaypoint
         BridgeInvalidInput
+        PathMetricsStraightSigns
+        PathMetricsCorner
+        PathMetricsBeyondEnd
+        PathMetricsRejectInvalid
+
+        StopProfileCruise
+        StopProfileSlows
+        StopProfileBufferAndInvalid
+
+        BridgeStopProfile
+        BridgeCrossTrackMetric
     )
     
     

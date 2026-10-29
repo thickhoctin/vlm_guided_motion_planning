@@ -394,7 +394,10 @@ PathTrackingMetrics computePathTrackingMetrics(
         // using std::hypot().
         const double qx = a.x_m + t * dx;
         const double qy = a.y_m + t * dy;
-        const double distance_ego_to_Q = std::hypot(qx, qy);
+        const double distance_ego_to_Q = std::hypot(
+            ego_state.x_m - qx, 
+            ego_state.y_m - qy
+        );
         // TODO 4:
         // If the distance to Q is smaller than
         // best_distance:
