@@ -115,11 +115,11 @@ def connect_or_launch_carla():
 
     lauch_args = [
         str(executable),
-        "quality-level=Low",
+        "-quality-level=Low",
         "-windowed",
         "-ResX=800"
         "-ResY=450",
-        "nosound"
+        "-nosound"
     ]
 
     subprocess.Popen(
@@ -173,7 +173,8 @@ def main():
     # world = client.get_world()
     world = client.load_world(
         "Town01_Opt",
-        carla.MapLayer.NONE
+        reset_settings=True,
+        map_layers=carla.MapLayer.NONE
     )
 
     if world.get_settings().synchronous_mode:
