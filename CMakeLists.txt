@@ -19,6 +19,9 @@ add_library(vlm_planning_core STATIC
     src/collision_check.cpp
     src/trajectory_scoring.cpp
     src/planner.cpp
+    src/pure_pursuit.cpp
+    src/trajectory_tracking.cpp
+    src/carla_adapter.cpp
     )
 
 target_compile_features(vlm_planning_core INTERFACE cxx_std_20)
@@ -35,12 +38,29 @@ function(enable_project_warnings target)
     endif()
 endfunction()
 
+set_target_properties(vlm_planning_core PROPERTIES 
+    POSITION_INDEPENDENT_CODE ON
+)
+
+add_library(vlm_carla_bridge SHARED
+    src/carla_bridge.cpp
+)
+
+target_link_libraries(vlm_carla_bridge PRIVATE
+    vlm_planning_core
+)
+
+enable_project_warnings(vlm_carla_bridge)
 
 if(BUILD_TESTING)
     # Create vmp_smoke_test from tests/smoke_test.cpp.
     # add_executable(vlm_planning_smoke_test tests/smoke_test.cpp)
     add_executable(vlm_planning_tests tests/vlm_planning_tests.cpp)
-    target_link_libraries(vlm_planning_tests PRIVATE vlm_planning_core)
+
+    target_link_libraries(vlm_planning_tests PRIVATE 
+        vlm_planning_core
+        vlm_carla_bridge
+    )
     enable_project_warnings(vlm_planning_core)
 
     set(VLM_PLANNING_TEST_NAMES
@@ -166,6 +186,60 @@ if(BUILD_TESTING)
         PlannerFallbackAfterCollision
         PlannerFallbackAlsoRejected
         FallbackInvalidBrakingParameter
+        
+        PursuitStraight
+        PursuitLeft
+        PursuitRight
+        PursuitRotatedHeading
+        PursuitSteeringSaturation
+        PursuitSteeringRate
+        PursuitCoincidentTarget
+        PursuitInvalidInputs
+        
+        LookaheadFirstBeyond
+        LookaheadSkipsBehind
+        LookaheadLastForward
+        LookaheadNoForward
+        LookaheadRotatedHeading
+        LookaheadInvalidInputs
+        SpeedAcceleratesAndBrakes
+        SpeedSaturates
+        SpeedNoOvershoot
+        SpeedInvalidInputs
+        TrackingControllerCompatible
+
+        ClosedLoopStraightCruise
+        ClosedLoopAccelerates
+        ClosedLoopBrakes
+        ClosedLoopTurnsLeft
+        ClosedLoopTurnsRight
+        ClosedLoopEulerVsMidpoint
+        ClosedLoopEmptyReference
+        ClosedLoopBehindReference
+        ClosedLoopLosesReference
+        ClosedLoopSteeringRate
+        ClosedLoopInvalidRequest
+        ClosedLoopTracksPlannerPath
+        
+        CarlaFrameStraight
+        CarlaFrameYaw90
+        CarlaFrameYawMinus90
+        CarlaForwardSpeedProjection
+        CarlaFrameInvalid
+        AckermannStraight
+        AckermannSteeringSign
+        AckermannAccelerationAndStop
+        AckermannSteeringRate
+        AckermannInvalidCommand
+
+        BridgeStraight
+        BridgeLeft
+        BridgeRight
+        BridgeRotatedHeading
+        BridgeSteeringRate
+        BridgeBrake
+        BridgeNoForwardWaypoint
+        BridgeInvalidInput
     )
     
     
