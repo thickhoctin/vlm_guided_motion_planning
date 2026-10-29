@@ -18,6 +18,8 @@ TARGET_SPEED_MPS = 2.5
 STOP_BUFFER_M = 5.0
 APPROACH_DECEL_MPS2 = 0.7
 STOPPED_SPEED_MPS = 0.15
+PLAYBACK_SPEED = 1.0
+STOP_DISPLAY_SECONDS = 8.0
 
 class Observation(ct.Structure):
     _fields_ = [
@@ -52,6 +54,7 @@ class Config(ct.Structure):
         ("dt_s", ct.c_double),
         ("stop_buffer_m", ct.c_double),
         ("approach_deceleration_mps2", ct.c_double),
+        ("planner_shadow_enabled", ct.c_int),
     ]
 
 
@@ -63,6 +66,10 @@ class Command(ct.Structure):
         ("acceleration_mps2", ct.c_double),
         ("cross_track_error_m", ct.c_double),
         ("remaining_distance_m", ct.c_double),
+        ("planner_shadow_status", ct.c_int),
+        ("planner_selected_index", ct.c_int),
+        ("planner_steer_rad_right", ct.c_double),
+        ("planner_acceleration_mps2", ct.c_double),
     ]
 
 
@@ -249,6 +256,7 @@ def main():
             )
 
         vehicle.set_autopilot(False)
+        update_spectator(world, vehicle)
         world.tick()
 
         RouteArray = Waypoint * len(reference)
@@ -268,7 +276,8 @@ def main():
             1.0,   # Speed gain
             DT,
             STOP_BUFFER_M,
-            APPROACH_DECEL_MPS2
+            APPROACH_DECEL_MPS2,
+            1
         )
 
         initial_location = vehicle.get_location()
@@ -276,6 +285,13 @@ def main():
         print("Vehicle:", vehicle.id)
         print("Route waypoints:", len(reference))
         print("C++ bridge:", LIBRARY)
+        print("[VIEW] Switch to the CARLA window.")
+
+        for remaining in range(5, 0, -1):
+            print(f"[VIEW] Driving starts in {remaining}...", flush=True)
+            time.sleep(1.0)
+
+        drive_start_wall = time.perf_counter()
 
         # Tracking evaluation
         cross_track_errors = []
@@ -349,6 +365,33 @@ def main():
                     f"status={status}"
                 )
                 break
+            
+            # P2.3D.1 - Log shadow-planner decisions.
+            # This does not change the vehicle control.
+
+            if step % 10 == 0:
+                if command.planner_shadow_status == 1:
+                    print(
+                        f"[PLANNER] step={step:03d} "
+                        f"candidate={command.planner_selected_index} "
+                        f"steer={command.planner_steer_rad_right:+.3f} "
+                        f"accel={command.planner_acceleration_mps2:+.3f} "
+                        f"| controller_steer="
+                        f"{command.steer_rad_right:+.3f}"
+                    )
+
+                elif command.planner_shadow_status == 2:
+                    print(
+                        f"[PLANNER] step={step:03d} "
+                        "No feasible normal trajectory"
+                    )
+
+                elif command.planner_shadow_status == 3:
+                    print(
+                        f"[PLANNER] step={step:03d} "
+                        "Shadow planning failed"
+                    )
+
 
             # Record the C++ tracking metrics
             cross_track_errors.append(command.cross_track_error_m)
@@ -363,6 +406,20 @@ def main():
             )
 
             world.tick()
+            # P2.3C: Pace simulation for visual inspection.
+            # Simulation time stays fixed at DT = 0.05 s.
+            update_spectator(world, vehicle)
+            target_wall_time = (
+                drive_start_wall
+                + (step + 1) * DT / PLAYBACK_SPEED
+            )
+
+            remaining_wait = (
+                target_wall_time - time.perf_counter()
+            )
+
+            if remaining_wait > 0.0:
+                time.sleep(remaining_wait)
             velocity_after = vehicle.get_velocity()
 
             actual_speed = math.hypot(velocity_after.x, velocity_after.y)
@@ -439,6 +496,15 @@ def main():
         )
 
         print(f"Vehicle displacement: {displacement:.2f} m")
+        if stop_success:
+            print(
+                f"[VIEW] Tesla stopped. "
+                f"Keeping the scene visible for "
+                f"{STOP_DISPLAY_SECONDS:.0f} seconds...",
+                flush=True
+            )
+
+            time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
         if vehicle is not None:
@@ -455,6 +521,28 @@ def main():
             world.apply_settings(original_settings)
 
         print("Vehicle cleaned up; world settings restored.")
+
+
+def update_spectator(world, vehicle):
+    pose = vehicle.get_transform()
+    forward = pose.get_forward_vector()
+    location = pose.location
+
+    spectator_position = carla.Location(
+        x=location.x - 7.0 * forward.x,
+        y=location.y - 7.0 * forward.y,
+        z=location.z + 3.0
+    )
+
+    world.get_spectator().set_transform(
+        carla.Transform(
+            spectator_position,
+            carla.Rotation(
+                pitch=-12.0,
+                yaw=pose.rotation.yaw
+            )
+        )
+    )
 
 
 if __name__ == "__main__":
