@@ -41,6 +41,9 @@ typedef struct {
     double dt_s;
     double stop_buffer_m;
     double approach_deceleration_mps2;
+
+    // 0 = disabled, 1 = evaluate planner without actuating.
+    int planner_shadow_enabled;
 } VlmCarlaConfigC;
 
 typedef struct {
@@ -50,6 +53,16 @@ typedef struct {
     double acceleration_mps2;
     double cross_track_error_m;
     double remaining_distance_m;
+    // 0 = disabled
+    // 1 = trajectory selected
+    // 2 = no feasible normal trajectory
+    // 3 = shadow planner error
+    int planner_shadow_status;
+    // Valid only when planner_shadow_status == 1.
+    int planner_selected_index;
+
+    double planner_steer_rad_right;
+    double planner_acceleration_mps2;
 } VlmCarlaAckermannC;
 
 // Return codes:
