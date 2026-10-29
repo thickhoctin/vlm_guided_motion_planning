@@ -15,7 +15,9 @@ LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
 DT = 0.05
 SIMULATION_STEPS = 500
 TARGET_SPEED_MPS = 2.5
-
+STOP_BUFFER_M = 5.0
+APPROACH_DECEL_MPS2 = 0.7
+STOPPED_SPEED_MPS = 0.15
 
 class Observation(ct.Structure):
     _fields_ = [
@@ -48,6 +50,8 @@ class Config(ct.Structure):
         ("lookahead_distance_m", ct.c_double),
         ("speed_gain", ct.c_double),
         ("dt_s", ct.c_double),
+        ("stop_buffer_m", ct.c_double),
+        ("approach_deceleration_mps2", ct.c_double),
     ]
 
 
@@ -57,12 +61,18 @@ class Command(ct.Structure):
         ("steer_speed_radps", ct.c_double),
         ("speed_mps", ct.c_double),
         ("acceleration_mps2", ct.c_double),
+        ("cross_track_error_m", ct.c_double),
+        ("remaining_distance_m", ct.c_double),
     ]
 
 
 def build_reference(start, speed_mps):
     """Build a short lane-following reference, avoiding junctions."""
-    route = []
+    location = start.transform.location
+
+    route = [
+        (location.x, location.y, speed_mps)
+    ]
     current = start
 
     for i in range(25):
@@ -256,7 +266,9 @@ def main():
             0.0,   # Disable steering-rate limit initially
             4.0,   # Lookahead distance
             1.0,   # Speed gain
-            DT
+            DT,
+            STOP_BUFFER_M,
+            APPROACH_DECEL_MPS2
         )
 
         initial_location = vehicle.get_location()
@@ -264,6 +276,10 @@ def main():
         print("Vehicle:", vehicle.id)
         print("Route waypoints:", len(reference))
         print("C++ bridge:", LIBRARY)
+
+        # Tracking evaluation
+        cross_track_errors = []
+        stop_success = False
 
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
@@ -334,6 +350,8 @@ def main():
                 )
                 break
 
+            # Record the C++ tracking metrics
+            cross_track_errors.append(command.cross_track_error_m)
             vehicle.apply_ackermann_control(
                 carla.VehicleAckermannControl(
                     steer=command.steer_rad_right,
@@ -345,7 +363,10 @@ def main():
             )
 
             world.tick()
+            velocity_after = vehicle.get_velocity()
 
+            actual_speed = math.hypot(velocity_after.x, velocity_after.y)
+            
             if step % 10 == 0:
                 location = vehicle.get_location()
                 velocity_now = vehicle.get_velocity()
@@ -378,8 +399,40 @@ def main():
                         )
                     )
                 )
+            if(command.remaining_distance_m <= STOP_BUFFER_M + 1.0
+               and actual_speed <= STOPPED_SPEED_MPS):
+                stop_success = True
+                print(
+                    f"[STOP SUCCESS] step={step} "
+                    f"speed={actual_speed:.3f}m/s "
+                    f"remaining={command.remaining_distance_m:.2f}m"
+                )
+                break
 
         final_location = vehicle.get_location()
+        # P2.3C: Summarize tracking performance.
+        if cross_track_errors:
+            rmse = math.sqrt(
+                sum(e * e for e in cross_track_errors)
+                / len(cross_track_errors)
+            )
+
+            max_error = max(
+                abs(e) for e in cross_track_errors
+            )
+
+            print(f"[METRICS] CTE RMSE: {rmse:.3f} m")
+            print(f"[METRICS] Max |CTE|: {max_error:.3f} m")
+
+        print(f"[METRICS] Controlled stop: {stop_success}")
+
+        # Existing code continues here.
+        final_location = vehicle.get_location()
+
+        displacement = math.hypot(
+            final_location.x - initial_location.x,
+            final_location.y - initial_location.y
+        )
         displacement = math.hypot(
             final_location.x - initial_location.x,
             final_location.y - initial_location.y

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <algorithm>
 
 namespace vlm_planning {
 
@@ -52,9 +53,17 @@ BicycleState carlaObservationToBicycleState(
     // Reject nonfinite derived values.
     // Reject negative forward speed because our
     // current bicycle model does not support reverse.
-    if(!std::isfinite(forward_speed) || forward_speed < 0.0){
+    if(!std::isfinite(forward_speed)){
         throw std::invalid_argument("Invalid forward speed");
     }
+
+    constexpr double kReverseNoiseTolerance = 0.001;
+    if(forward_speed < -kReverseNoiseTolerance){
+        throw std::invalid_argument(
+            "Reverse vehicle motion is not supported"
+        );
+    }
+    forward_speed = std::max(0.0, forward_speed);
     // TODO 4:
     // Return BicycleState:
     //

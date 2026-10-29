@@ -37,6 +37,15 @@ extern "C" int vlm_carla_control_step(
                 "Invalid steering-rate configuration"
             );
         }
+        
+        if (!std::isfinite(config->stop_buffer_m) ||
+            config->stop_buffer_m < 0.0 ||
+            !std::isfinite(config->approach_deceleration_mps2) ||
+            config->approach_deceleration_mps2 < 0.0) {
+            throw std::invalid_argument(
+                "Invalid route-end stopping configuration"
+            );
+        }
 
         vlm_planning::BicycleParams params{};
         params.wheelbase_m = config->wheelbase_m;
@@ -111,6 +120,26 @@ extern "C" int vlm_carla_control_step(
 
         const auto& target = reference[*index];
 
+        double requested_speed_mps = target.speed_mps;
+
+        std::optional<vlm_planning::PathTrackingMetrics> metrics;
+        if(reference.size() >=2){
+            metrics = vlm_planning::computePathTrackingMetrics(reference, ego);
+        }
+
+        // if decel > 0
+        if(config->approach_deceleration_mps2 > 0.0){
+            if(!metrics.has_value()){
+                throw std::invalid_argument("Stopping profile requires a path");
+            }
+        }
+        requested_speed_mps = vlm_planning::computeStopApproachSpeedLimit(
+            metrics->remaining_distance_m,
+            target.speed_mps,
+            config->approach_deceleration_mps2,
+            config->stop_buffer_m
+        );
+
         // TODO 2:
         // Calculate steering using:
         // vlm_planning::computePurePursuitSteering()
@@ -132,7 +161,7 @@ extern "C" int vlm_carla_control_step(
         // config->speed_gain, config->dt_s
         const double accel = vlm_planning::computeLongitudinalAcceleration(
             ego,
-            target.speed_mps,
+            requested_speed_mps,
             params,
             config->speed_gain,
             config->dt_s
@@ -161,8 +190,12 @@ extern "C" int vlm_carla_control_step(
         output->steer_rad_right = command.steer_rad_right;
         output->steer_speed_radps = command.steer_speed_radps;
         // output->speed_mps = command.speed_mps;
-        output->speed_mps = target.speed_mps;
+        output->speed_mps = requested_speed_mps;
         output->acceleration_mps2 = command.acceleration_mps2;
+        if(metrics.has_value()){
+            output->cross_track_error_m = metrics->cross_track_error_m;
+            output->remaining_distance_m = metrics->remaining_distance_m;
+        }
         return 0;
 
     } catch (const std::exception& e) {

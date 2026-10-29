@@ -56,4 +56,27 @@ ClosedLoopTrackingResult simulateClosedLoopTracking(
     IntegrationMethod method = IntegrationMethod::Midpoint
 );
 
+struct PathTrackingMetrics {
+    // Positive = left of path in planner coordinates.
+    double cross_track_error_m{};
+
+    // Arc length from closest route projection
+    // to the final reference waypoint.
+    double remaining_distance_m{};
+};
+
+[[nodiscard]]
+PathTrackingMetrics computePathTrackingMetrics(
+    std::span<const BicycleState> reference_path,
+    const BicycleState& ego_state
+);
+
+[[nodiscard]]
+double computeStopApproachSpeedLimit(
+    double remaining_distance_m,
+    double cruise_speed_mps,
+    double approach_deceleration_mps2,
+    double stop_buffer_m
+);
+
 } // namespace vlm_planning

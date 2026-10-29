@@ -39,6 +39,8 @@ typedef struct {
     double lookahead_distance_m;
     double speed_gain;
     double dt_s;
+    double stop_buffer_m;
+    double approach_deceleration_mps2;
 } VlmCarlaConfigC;
 
 typedef struct {
@@ -46,6 +48,8 @@ typedef struct {
     double steer_speed_radps;
     double speed_mps;
     double acceleration_mps2;
+    double cross_track_error_m;
+    double remaining_distance_m;
 } VlmCarlaAckermannC;
 
 // Return codes:

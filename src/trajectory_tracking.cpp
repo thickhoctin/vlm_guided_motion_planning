@@ -296,4 +296,177 @@ ClosedLoopTrackingResult simulateClosedLoopTracking(
     return result;
 }
 
+PathTrackingMetrics computePathTrackingMetrics(
+    std::span<const BicycleState> reference_path,
+    const BicycleState& ego_state
+) {
+    if (reference_path.size() < 2 ||
+        !std::isfinite(ego_state.x_m) ||
+        !std::isfinite(ego_state.y_m)) {
+        throw std::invalid_argument("Invalid tracking path");
+    }
+
+    const std::size_t n = reference_path.size();
+
+    for (const auto& point : reference_path) {
+        if (!std::isfinite(point.x_m) ||
+            !std::isfinite(point.y_m)) {
+            throw std::invalid_argument(
+                "Nonfinite path coordinate"
+            );
+        }
+    }
+
+    // Distance from each waypoint to the end.
+    std::vector<double> suffix_distance(n, 0.0);
+
+    // TODO 1:
+    // Iterate backward over path segments.
+    //
+    // Segment i-1 -> i has length:
+    // std::hypot(dx, dy)
+    //
+    // suffix_distance[i-1] =
+    //     suffix_distance[i] + segment_length
+    //
+    // Reject nonfinite lengths and sums.
+    for(std::size_t i = n -1; i > 0; --i){
+        const double dx = reference_path[i].x_m - reference_path[i-1].x_m;
+        const double dy = reference_path[i].y_m - reference_path[i-1].y_m;
+
+        const double segment_length = std::hypot(dx, dy);
+        const double remaining = suffix_distance[i] + segment_length;
+        if(!std::isfinite(remaining) || !std::isfinite(segment_length)){
+            throw std::invalid_argument("Invalid path distance");
+        }
+        suffix_distance[i-1] = remaining;
+    }
+    double best_distance =
+        std::numeric_limits<double>::infinity();
+
+    PathTrackingMetrics result{};
+    bool found_segment = false;
+
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        const auto& a = reference_path[i];
+        const auto& b = reference_path[i + 1];
+
+        const double dx = b.x_m - a.x_m;
+        const double dy = b.y_m - a.y_m;
+        const double length = std::hypot(dx, dy);
+
+        if (!std::isfinite(length)) {
+            throw std::invalid_argument(
+                "Invalid path segment length"
+            );
+        }
+
+        if (length == 0.0) {
+            continue;
+        }
+
+        // TODO 2:
+        // Calculate the projection fraction:
+        //
+        // rx = ego_state.x_m - a.x_m
+        // ry = ego_state.y_m - a.y_m
+        //
+        // t = clamp(
+        //   (rx*dx + ry*dy) / (length*length),
+        //   0.0, 1.0
+        // )
+        //
+        // Reject nonfinite intermediate results.
+        const double rx = ego_state.x_m - a.x_m;
+        const double ry = ego_state.y_m - a.y_m;
+        const double t = std::clamp(
+            (rx * dx + ry * dy) / (length * length),
+            0.0,1.0
+        );
+
+        // TODO 3:
+        // Calculate projection point:
+        //
+        // qx = a.x_m + t*dx
+        // qy = a.y_m + t*dy
+        //
+        // Calculate distance from ego to Q
+        // using std::hypot().
+        const double qx = a.x_m + t * dx;
+        const double qy = a.y_m + t * dy;
+        const double distance_ego_to_Q = std::hypot(qx, qy);
+        // TODO 4:
+        // If the distance to Q is smaller than
+        // best_distance:
+        //
+        // Update best_distance.
+        // Set found_segment = true.
+        //
+        // result.cross_track_error_m =
+        //   (dx*ry - dy*rx) / length
+        //
+        // result.remaining_distance_m =
+        //   (1.0-t)*length + suffix_distance[i+1]
+        //
+        // Reject nonfinite calculated values.
+        if(distance_ego_to_Q < best_distance){
+            best_distance = distance_ego_to_Q;
+            found_segment = true;
+            result.cross_track_error_m = (dx * ry - dy * rx) / length;
+            result.remaining_distance_m = (1.0 - t) * length + suffix_distance[i + 1];
+            if(!std::isfinite(result.cross_track_error_m) || !std::isfinite(result.remaining_distance_m)){
+                throw std::invalid_argument("Invalid cross track error / reamining distance");
+            }
+        }
+    }
+
+    if (!found_segment) {
+        throw std::invalid_argument(
+            "Path has no usable segments"
+        );
+    }
+
+    return result;
+}
+
+double computeStopApproachSpeedLimit(
+    double remaining_distance_m,
+    double cruise_speed_mps,
+    double approach_deceleration_mps2,
+    double stop_buffer_m
+) {
+    if (!std::isfinite(remaining_distance_m) ||
+        remaining_distance_m < 0.0 ||
+        !std::isfinite(cruise_speed_mps) ||
+        cruise_speed_mps < 0.0 ||
+        !std::isfinite(approach_deceleration_mps2) ||
+        approach_deceleration_mps2 <= 0.0 ||
+        !std::isfinite(stop_buffer_m) ||
+        stop_buffer_m < 0.0) {
+        throw std::invalid_argument(
+            "Invalid stopping-speed configuration"
+        );
+    }
+
+    // TODO 5:
+    // available_distance =
+    //   max(0, remaining_distance_m - stop_buffer_m)
+    const double available_distance = std::max(0.0, remaining_distance_m - stop_buffer_m);
+    // TODO 6:
+    // speed_from_distance =
+    //   sqrt(2 * approach_deceleration_mps2
+    //          * available_distance)
+    //
+    // Reject nonfinite results.
+    const double speed_from_distance = sqrt(2 * approach_deceleration_mps2 * available_distance);
+    if(!std::isfinite(speed_from_distance)){
+        throw std::invalid_argument("Invalid max speed to stop");
+    }
+    // TODO 7:
+    // Return min(cruise_speed_mps,
+    //            speed_from_distance).
+
+    return std::min(cruise_speed_mps, speed_from_distance); 
+}
+
 } // namespace vlm_planning
