@@ -8,6 +8,8 @@
 #include <cmath>
 #include <stdexcept>
 #include <vector>
+#include <exception>
+#include <iostream>
 
 extern "C" int vlm_carla_control_step(
     const VlmCarlaObservationC* observation,
@@ -158,12 +160,17 @@ extern "C" int vlm_carla_control_step(
         // acceleration_mps2
         output->steer_rad_right = command.steer_rad_right;
         output->steer_speed_radps = command.steer_speed_radps;
-        output->speed_mps = command.speed_mps;
+        // output->speed_mps = command.speed_mps;
+        output->speed_mps = target.speed_mps;
         output->acceleration_mps2 = command.acceleration_mps2;
         return 0;
 
-    } catch (...) {
-        // Never allow C++ exceptions across a C ABI.
+    } catch (const std::exception& e) {
+        std::cerr << "[C++ Bridge ERROR] "
+              << e.what() << '\n';
         return 2;
-    }
+    }  catch (...) {
+        std::cerr << "[C++ Bridge ERROR] Unknown exception\n";
+    return 2;
+}
 }
