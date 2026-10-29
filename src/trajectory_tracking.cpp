@@ -461,7 +461,13 @@ double computeStopApproachSpeedLimit(
     //          * available_distance)
     //
     // Reject nonfinite results.
-    const double speed_from_distance = sqrt(2 * approach_deceleration_mps2 * available_distance);
+    // Floating point tolerance
+    const double scale = std::max({1.0, remaining_distance_m, stop_buffer_m});
+    const double tolerance_m = 16.0 * std::numeric_limits<double>::epsilon() * scale;
+    if(available_distance <= tolerance_m){
+        return 0.0;
+    }
+    const double speed_from_distance = sqrt(2.0 * approach_deceleration_mps2 * available_distance);
     if(!std::isfinite(speed_from_distance)){
         throw std::invalid_argument("Invalid max speed to stop");
     }
