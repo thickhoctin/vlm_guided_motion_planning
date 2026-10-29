@@ -251,6 +251,9 @@ if(BUILD_TESTING)
 
         BridgeStopProfile
         BridgeCrossTrackMetric
+        BridgeShadowDisabled
+        BridgeShadowSelected
+        BridgeShadowInvalidFlag
     )
     
     
