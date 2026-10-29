@@ -3,6 +3,8 @@ import ctypes as ct
 import math
 import os
 from pathlib import Path
+import subprocess
+import time
 
 import carla
 
@@ -11,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
 
 DT = 0.05
-SIMULATION_STEPS = 80
+SIMULATION_STEPS = 500
 TARGET_SPEED_MPS = 2.5
 
 
@@ -63,7 +65,7 @@ def build_reference(start, speed_mps):
     route = []
     current = start
 
-    for _ in range(25):
+    for i in range(25):
         next_waypoints = current.next(2.0)
 
         if len(next_waypoints) != 1:
@@ -72,6 +74,8 @@ def build_reference(start, speed_mps):
         next_wp = next_waypoints[0]
 
         if next_wp.is_junction:
+            print(f"Junction detected at iteration {i}")
+            print(f"Next waypoint {len(next_waypoints)}")
             break
 
         current = next_wp
@@ -82,6 +86,66 @@ def build_reference(start, speed_mps):
         )
 
     return route
+
+def connect_or_launch_carla():
+    host = os.environ.get("CARLA_HOST", "127.0.0.1")
+    def try_connect():
+        try:
+            client = carla.Client(host, 2000)
+            client.set_timeout(2.0)
+
+            client.get_server_version()
+
+            client.set_timeout(30.0)
+            return client
+        except(RuntimeError, OSError):
+            return None
+    client = try_connect()
+    if client is not None:
+        print("Carla: Server found")
+        return client
+    exe_path = os.environ.get("CARLA_EXE")
+    if not exe_path:
+        raise RuntimeError("CARLA_EXE is not configured.")
+    
+    executable = Path(exe_path).expanduser()
+
+    if not executable.is_file():
+        raise FileNotFoundError(executable)
+
+    lauch_args = [
+        str(executable),
+        "quality-level=Low",
+        "-windowed",
+        "-ResX=800"
+        "-ResY=450",
+        "nosound"
+    ]
+
+    subprocess.Popen(
+        lauch_args,
+        cwd=str(executable.parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+    print("[CARLA] Windows simulator launched.")
+    print("[CARLA] Checking server readiness...")
+
+    # Wait for the simulator to start
+    deadline = time.monotonic() + 120.0
+
+    while time.monotonic() < deadline:
+        time.sleep(2.0)
+        client = try_connect()
+        if client is not None:
+            print("[CARLA] Server connected.")
+            return client
+    raise TimeoutError(
+        "CARLA did not become ready. "
+        "Check the Windows simulator window and "
+        "confirm RPC port 2000 is reachable."
+    )
 
 
 def main():
@@ -101,12 +165,16 @@ def main():
     ]
     library.vlm_carla_control_step.restype = ct.c_int
 
-    client = carla.Client(
-        os.environ.get("CARLA_HOST", "127.0.0.1"), 2000
+    # client = carla.Client(
+    #     os.environ.get("CARLA_HOST", "127.0.0.1"), 2000
+    # )
+    # client.set_timeout(30.0)
+    client = connect_or_launch_carla()
+    # world = client.get_world()
+    world = client.load_world(
+        "Town01_Opt",
+        carla.MapLayer.NONE
     )
-    client.set_timeout(30.0)
-
-    world = client.get_world()
 
     if world.get_settings().synchronous_mode:
         raise RuntimeError(
@@ -212,6 +280,32 @@ def main():
             steering_right = math.radians(
                 0.5 * (left_deg + right_deg)
             )
+            
+            # Debug early CARLA physics and controller feedback.
+            forward = transform.get_forward_vector()
+
+            forward_speed = (
+                velocity.x * forward.x +
+                velocity.y * forward.y
+            )
+
+            actual_control = vehicle.get_control()
+
+            if step < 12:
+                print(
+                    f"[DEBUG step={step:03d}] "
+                    f"forward_speed={forward_speed:+.6f} m/s "
+                    f"vx={velocity.x:+.6f} "
+                    f"vy={velocity.y:+.6f} "
+                    f"wheel_L={left_deg:+.3f} deg "
+                    f"wheel_R={right_deg:+.3f} deg "
+                    f"steering_feedback={steering_right:+.6f} rad "
+                    f"throttle={actual_control.throttle:.3f} "
+                    f"brake={actual_control.brake:.3f} "
+                    f"hand_brake={actual_control.hand_brake} "
+                    f"gear={actual_control.gear}",
+                    flush=True
+                )
 
             observation = Observation(
                 transform.location.x,
@@ -221,7 +315,7 @@ def main():
                 velocity.y,
                 steering_right
             )
-
+            # Ask the C++ controller what to do
             command = Command()
 
             status = library.vlm_carla_control_step(
