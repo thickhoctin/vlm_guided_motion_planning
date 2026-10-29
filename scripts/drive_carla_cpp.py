@@ -1,0 +1,313 @@
+
+import ctypes as ct
+import math
+import os
+from pathlib import Path
+
+import carla
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
+
+DT = 0.05
+SIMULATION_STEPS = 80
+TARGET_SPEED_MPS = 2.5
+
+
+class Observation(ct.Structure):
+    _fields_ = [
+        ("x_m", ct.c_double),
+        ("y_m", ct.c_double),
+        ("yaw_deg", ct.c_double),
+        ("velocity_x_mps", ct.c_double),
+        ("velocity_y_mps", ct.c_double),
+        ("steering_rad_right", ct.c_double),
+    ]
+
+
+class Waypoint(ct.Structure):
+    _fields_ = [
+        ("x_m", ct.c_double),
+        ("y_m", ct.c_double),
+        ("speed_mps", ct.c_double),
+    ]
+
+
+class Config(ct.Structure):
+    _fields_ = [
+        ("rear_axle_offset_m", ct.c_double),
+        ("wheelbase_m", ct.c_double),
+        ("max_abs_steering_rad", ct.c_double),
+        ("max_acceleration_mps2", ct.c_double),
+        ("max_braking_mps2", ct.c_double),
+        ("max_speed_mps", ct.c_double),
+        ("steering_rate_radps", ct.c_double),
+        ("lookahead_distance_m", ct.c_double),
+        ("speed_gain", ct.c_double),
+        ("dt_s", ct.c_double),
+    ]
+
+
+class Command(ct.Structure):
+    _fields_ = [
+        ("steer_rad_right", ct.c_double),
+        ("steer_speed_radps", ct.c_double),
+        ("speed_mps", ct.c_double),
+        ("acceleration_mps2", ct.c_double),
+    ]
+
+
+def build_reference(start, speed_mps):
+    """Build a short lane-following reference, avoiding junctions."""
+    route = []
+    current = start
+
+    for _ in range(25):
+        next_waypoints = current.next(2.0)
+
+        if len(next_waypoints) != 1:
+            break
+
+        next_wp = next_waypoints[0]
+
+        if next_wp.is_junction:
+            break
+
+        current = next_wp
+        location = current.transform.location
+
+        route.append(
+            (location.x, location.y, speed_mps)
+        )
+
+    return route
+
+
+def main():
+    if not LIBRARY.exists():
+        raise FileNotFoundError(
+            f"Build the C++ bridge first: {LIBRARY}"
+        )
+
+    library = ct.CDLL(str(LIBRARY))
+
+    library.vlm_carla_control_step.argtypes = [
+        ct.POINTER(Observation),
+        ct.POINTER(Waypoint),
+        ct.c_size_t,
+        ct.POINTER(Config),
+        ct.POINTER(Command),
+    ]
+    library.vlm_carla_control_step.restype = ct.c_int
+
+    client = carla.Client(
+        os.environ.get("CARLA_HOST", "127.0.0.1"), 2000
+    )
+    client.set_timeout(30.0)
+
+    world = client.get_world()
+
+    if world.get_settings().synchronous_mode:
+        raise RuntimeError(
+            "CARLA is already in synchronous mode. "
+            "Ensure no other client owns the ticks."
+        )
+
+    if len(world.get_actors().filter("vehicle.*")) > 0:
+        raise RuntimeError(
+            "Use an empty CARLA test world for this experiment."
+        )
+
+    original_settings = world.get_settings()
+    vehicle = None
+    settings_changed = False
+
+    try:
+        settings = world.get_settings()
+        settings.synchronous_mode = True
+        settings.fixed_delta_seconds = DT
+
+        world.apply_settings(settings)
+        settings_changed = True
+
+        blueprint = world.get_blueprint_library().find(
+            "vehicle.tesla.model3"
+        )
+
+        map_obj = world.get_map()
+
+        reference = None
+
+        for spawn in map_obj.get_spawn_points():
+            start_wp = map_obj.get_waypoint(
+                spawn.location,
+                project_to_road=True,
+                lane_type=carla.LaneType.Driving
+            )
+
+            if start_wp is None:
+                continue
+
+            proposed_route = build_reference(
+                start_wp, TARGET_SPEED_MPS
+            )
+
+            if len(proposed_route) < 12:
+                continue
+
+            vehicle = world.try_spawn_actor(
+                blueprint, spawn
+            )
+
+            if vehicle is not None:
+                reference = proposed_route
+                break
+
+        if vehicle is None:
+            raise RuntimeError(
+                "No suitable free spawn point found"
+            )
+
+        vehicle.set_autopilot(False)
+        world.tick()
+
+        RouteArray = Waypoint * len(reference)
+        route = RouteArray(
+            *[Waypoint(*item) for item in reference]
+        )
+
+        config = Config(
+            0.0,   # Temporary actor-origin reference
+            2.8,   # Approximate wheelbase
+            0.6,   # Steering limit
+            3.0,   # Acceleration limit
+            6.0,   # Braking limit
+            30.0,  # Speed limit
+            0.0,   # Disable steering-rate limit initially
+            4.0,   # Lookahead distance
+            1.0,   # Speed gain
+            DT
+        )
+
+        initial_location = vehicle.get_location()
+
+        print("Vehicle:", vehicle.id)
+        print("Route waypoints:", len(reference))
+        print("C++ bridge:", LIBRARY)
+
+        for step in range(SIMULATION_STEPS):
+            transform = vehicle.get_transform()
+            velocity = vehicle.get_velocity()
+
+            # CARLA returns physical wheel angles in degrees.
+            # This average is an initial approximation.
+            left_deg = vehicle.get_wheel_steer_angle(
+                carla.VehicleWheelLocation.FL_Wheel
+            )
+            right_deg = vehicle.get_wheel_steer_angle(
+                carla.VehicleWheelLocation.FR_Wheel
+            )
+
+            steering_right = math.radians(
+                0.5 * (left_deg + right_deg)
+            )
+
+            observation = Observation(
+                transform.location.x,
+                transform.location.y,
+                transform.rotation.yaw,
+                velocity.x,
+                velocity.y,
+                steering_right
+            )
+
+            command = Command()
+
+            status = library.vlm_carla_control_step(
+                ct.byref(observation),
+                route,
+                len(reference),
+                ct.byref(config),
+                ct.byref(command)
+            )
+
+            if status != 0:
+                print(
+                    f"Controller stopped at step {step}, "
+                    f"status={status}"
+                )
+                break
+
+            vehicle.apply_ackermann_control(
+                carla.VehicleAckermannControl(
+                    steer=command.steer_rad_right,
+                    steer_speed=command.steer_speed_radps,
+                    speed=command.speed_mps,
+                    acceleration=command.acceleration_mps2,
+                    jerk=0.0
+                )
+            )
+
+            world.tick()
+
+            if step % 10 == 0:
+                location = vehicle.get_location()
+                velocity_now = vehicle.get_velocity()
+
+                speed = math.sqrt(
+                    velocity_now.x ** 2 +
+                    velocity_now.y ** 2
+                )
+
+                print(
+                    f"step={step:03d} "
+                    f"speed={speed:.2f} m/s "
+                    f"steer_cmd={command.steer_rad_right:.3f} "
+                    f"x={location.x:.2f} "
+                    f"y={location.y:.2f}"
+                )
+
+                forward = vehicle.get_transform().get_forward_vector()
+
+                world.get_spectator().set_transform(
+                    carla.Transform(
+                        location + carla.Location(
+                            x=-7.0 * forward.x,
+                            y=-7.0 * forward.y,
+                            z=3.0
+                        ),
+                        carla.Rotation(
+                            pitch=-12.0,
+                            yaw=vehicle.get_transform().rotation.yaw
+                        )
+                    )
+                )
+
+        final_location = vehicle.get_location()
+        displacement = math.hypot(
+            final_location.x - initial_location.x,
+            final_location.y - initial_location.y
+        )
+
+        print(f"Vehicle displacement: {displacement:.2f} m")
+
+    finally:
+        if vehicle is not None:
+            try:
+                vehicle.apply_control(
+                    carla.VehicleControl(
+                        throttle=0.0, brake=1.0
+                    )
+                )
+            finally:
+                vehicle.destroy()
+
+        if settings_changed:
+            world.apply_settings(original_settings)
+
+        print("Vehicle cleaned up; world settings restored.")
+
+
+if __name__ == "__main__":
+    main()
