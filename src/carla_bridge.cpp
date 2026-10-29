@@ -1,6 +1,7 @@
 
 #include "vlm_planning/adapters/carla/carla_bridge.h"
-
+#include "vlm_planning/planning/control_sampling.h"
+#include "vlm_planning/planning/planner.h"
 #include "vlm_planning/adapters/carla/carla_adapter.h"
 #include "vlm_planning/control/pure_pursuit.h"
 #include "vlm_planning/control/trajectory_tracking.h"
@@ -10,6 +11,8 @@
 #include <vector>
 #include <exception>
 #include <iostream>
+#include <algorithm>
+
 
 extern "C" int vlm_carla_control_step(
     const VlmCarlaObservationC* observation,
@@ -47,6 +50,12 @@ extern "C" int vlm_carla_control_step(
             );
         }
 
+        if (config->planner_shadow_enabled != 0 &&
+            config->planner_shadow_enabled != 1) {
+            throw std::invalid_argument(
+                "Invalid planner shadow mode"
+            );
+        }
         vlm_planning::BicycleParams params{};
         params.wheelbase_m = config->wheelbase_m;
         params.max_abs_steering_rad =
@@ -196,6 +205,117 @@ extern "C" int vlm_carla_control_step(
             output->cross_track_error_m = metrics->cross_track_error_m;
             output->remaining_distance_m = metrics->remaining_distance_m;
         }
+        
+if (config->planner_shadow_enabled == 1) {
+    // Shadow planning must never replace or invalidate
+    // the existing proven controller command.
+    try {
+        constexpr double steering_offset = 0.04;
+        constexpr double acceleration_offset = 0.5;
+        constexpr std::size_t horizon_steps = 10;
+
+        // TODO 1 concept: sample steering around
+        // the existing Pure Pursuit command.
+        const std::array<double, 3> steering_options{
+            std::clamp(
+                steering - steering_offset,
+                -params.max_abs_steering_rad,
+                params.max_abs_steering_rad
+            ),
+            steering,
+            std::clamp(
+                steering + steering_offset,
+                -params.max_abs_steering_rad,
+                params.max_abs_steering_rad
+            )
+        };
+
+        // TODO 2 concept: sample acceleration around
+        // the current longitudinal controller command.
+        const std::array<double, 3> acceleration_options{
+            std::clamp(
+                accel - acceleration_offset,
+                -params.max_braking_mps2,
+                params.max_acceleration_mps2
+            ),
+            accel,
+            std::clamp(
+                accel + acceleration_offset,
+                -params.max_braking_mps2,
+                params.max_acceleration_mps2
+            )
+        };
+
+        const auto candidates =
+            vlm_planning::sampleControlGrid(
+                steering_options,
+                acceleration_options
+            );
+
+        // The objective is the forward route target,
+        // including the P2.3C stopping-speed limit.
+        const vlm_planning::TrajectoryScoreConfig score{
+            target.x_m,
+            target.y_m,
+            requested_speed_mps,
+            1.0,  // Position weight
+            2.0,  // Speed weight
+            0.1   // Steering-effort weight
+        };
+
+        // TODO 3 concept: reuse the planner you
+        // implemented in P2.2.
+        const auto result = vlm_planning::planMotion(
+            ego,
+            candidates,
+            params,
+            horizon_steps,
+            config->dt_s,
+            std::span<const vlm_planning::CircleObstacle>{},
+            1.0, // Illustrative ego collision radius
+            score,
+            vlm_planning::IntegrationMethod::Midpoint
+        );
+
+        // TODO 4 concept: inspect the chosen candidate
+        // without applying it to CARLA.
+        if (result.selected_index.has_value()) {
+            const auto index = *result.selected_index;
+
+            const auto& selected =
+                result.evaluations.at(index).control;
+
+            output->planner_shadow_status = 1;
+            output->planner_selected_index =
+                static_cast<int>(index);
+
+            // Planner steering is left-positive.
+            // CARLA steering is right-positive.
+            output->planner_steer_rad_right =
+                -selected.steering_rad;
+
+            output->planner_acceleration_mps2 =
+                selected.acceleration_mps2;
+        } else {
+            output->planner_shadow_status = 2;
+        }
+
+    } catch (const std::exception& error) {
+        // Shadow planning errors must not interrupt
+        // the already working P2.3C vehicle controller.
+        output->planner_shadow_status = 3;
+
+        std::cerr
+            << "[SHADOW PLANNER ERROR] "
+            << error.what() << '\n';
+
+    } catch (...) {
+        output->planner_shadow_status = 3;
+        std::cerr
+            << "[SHADOW PLANNER ERROR] Unknown error\n";
+    }
+}
+
         return 0;
 
     } catch (const std::exception& e) {
