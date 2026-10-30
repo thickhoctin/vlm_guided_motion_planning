@@ -254,6 +254,15 @@ if(BUILD_TESTING)
         BridgeShadowDisabled
         BridgeShadowSelected
         BridgeShadowInvalidFlag
+        RouteCorridorStraight
+        RouteCorridorDeparture
+        RouteCorridorPastEndpoint
+        RouteCorridorCorner
+        RouteCorridorInvalid
+        PlannerCorridorReranks
+        PlannerCorridorAllRejected
+        PlannerCorridorInvalidSetup
+        BridgeShadowCorridorRejectsOffRoute
     )
     
     
