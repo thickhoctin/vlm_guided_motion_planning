@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-
+#include <limits>
 namespace vlm_planning {
 
 namespace {
@@ -133,6 +133,100 @@ bool trajectoryCollidesWithCircles(
         }
     }
     return false;
+}
+
+bool trajectoryWithinRouteCorridor(
+    std::span<const BicycleState> trajectory,
+    std::span<const BicycleState> reference_path,
+    double max_center_offset_m
+) {
+    if (trajectory.empty() ||
+        reference_path.size() < 2 ||
+        !std::isfinite(max_center_offset_m) ||
+        max_center_offset_m <= 0.0) {
+        throw std::invalid_argument(
+            "Invalid route corridor configuration"
+        );
+    }
+
+    // TODO 1:
+    // Validate every trajectory and reference
+    // point's x_m and y_m using std::isfinite().
+    for (const auto& candidate : reference_path){
+        if(!std::isfinite(candidate.x_m) || !std::isfinite(candidate.y_m)){
+            throw std::invalid_argument("Invalid point");
+        }
+    }
+    // TODO 2:
+    // Verify that at least one reference segment
+    // has nonzero length.
+    // Reject nonfinite segment lengths.
+
+    for (const BicycleState& state : trajectory) {
+        double minimum_distance =
+            std::numeric_limits<double>::infinity();
+
+        for (std::size_t i = 0;
+             i + 1 < reference_path.size();
+             ++i) {
+
+            const auto& a = reference_path[i];
+            const auto& b = reference_path[i + 1];
+
+            const double dx = b.x_m - a.x_m;
+            const double dy = b.y_m - a.y_m;
+
+            const double length_squared =
+                dx * dx + dy * dy;
+
+            if (length_squared == 0.0) {
+                continue;
+            }
+
+            // TODO 3:
+            // Compute projection fraction t.
+            //
+            // rx = state.x_m - a.x_m
+            // ry = state.y_m - a.y_m
+            //
+            // t = clamp(
+            //   (rx*dx + ry*dy) / length_squared,
+            //   0.0, 1.0
+            // )
+            const double rx = state.x_m - a.x_m;
+            const double ry = state.x_m - a.y_m;
+            const double t = std::clamp(rx * dx + ry * dy / length_squared, 0.0, 1.0); 
+            // TODO 4:
+            // Compute closest point Q on segment.
+            //
+            // qx = a.x_m + t*dx
+            // qy = a.y_m + t*dy
+            //
+            // distance = hypot(
+            //   state.x_m - qx,
+            //   state.y_m - qy
+            // )
+            //
+            // Reject nonfinite results.
+            // Update minimum_distance.
+            const double qx = a.x_m + t * dx;
+            const double qy = a.y_m + t * dy;
+            const double distance = std::hypot(state.x_m - qx, state.y_m - qy);
+            if(!std::isfinite(distance)){
+                throw std::invalid_argument("Distance must be finite");
+            }
+            minimum_distance = std::min(minimum_distance, distance);
+        }
+
+        // TODO 5:
+        // If minimum_distance exceeds
+        // max_center_offset_m, return false.
+        if(minimum_distance > max_center_offset_m){
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace vlm_planning

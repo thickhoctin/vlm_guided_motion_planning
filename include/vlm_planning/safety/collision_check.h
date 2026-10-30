@@ -20,4 +20,11 @@ bool trajectoryCollidesWithCircles(
     double ego_radius_m
 );
 
+[[nodiscard]]
+bool trajectoryWithinRouteCorridor(
+    std::span<const BicycleState> trajectory,
+    std::span<const BicycleState> reference_path,
+    double max_center_offset_m
+);
+
 } // namespace vlm_planning
