@@ -37,7 +37,9 @@ PlannerResult planMotion(
     std::span<const CircleObstacle> obstacles,
     double ego_radius_m,
     const TrajectoryScoreConfig& score_config,
-    IntegrationMethod method = IntegrationMethod::Midpoint
+    IntegrationMethod method = IntegrationMethod::Midpoint,
+    std::span<const BicycleState> reference_path={},
+    double max_center_offset_m = 0.0
 );
 
 [[nodiscard]]
