@@ -265,6 +265,7 @@ if (config->planner_shadow_enabled == 1) {
 
         // TODO 3 concept: reuse the planner you
         // implemented in P2.2.
+        constexpr double route_corridor_half_width_m = 0.75;
         const auto result = vlm_planning::planMotion(
             ego,
             candidates,
@@ -274,7 +275,9 @@ if (config->planner_shadow_enabled == 1) {
             std::span<const vlm_planning::CircleObstacle>{},
             1.0, // Illustrative ego collision radius
             score,
-            vlm_planning::IntegrationMethod::Midpoint
+            vlm_planning::IntegrationMethod::Midpoint,
+            reference,
+            route_corridor_half_width_m
         );
 
         // TODO 4 concept: inspect the chosen candidate
