@@ -161,7 +161,22 @@ bool trajectoryWithinRouteCorridor(
     // Verify that at least one reference segment
     // has nonzero length.
     // Reject nonfinite segment lengths.
+    bool has_valid_segment = false;
+    for(std::size_t i = 0; i + 1 < reference_path.size(); ++i){
+        const double dx = reference_path[i+1].x_m - reference_path[i].x_m;
+        const double dy = reference_path[i+1].y_m - reference_path[i].y_m;
 
+        const double length = std::hypot(dx, dy);
+        if(!std::isfinite(length)){
+            throw std::invalid_argument("Invalid segment length");
+        }
+        if (length > 0.0){
+            has_valid_segment = true;
+        }
+    }
+    if(!has_valid_segment){
+        throw std::invalid_argument("Reference path has no usable segment");
+    }
     for (const BicycleState& state : trajectory) {
         double minimum_distance =
             std::numeric_limits<double>::infinity();
@@ -194,8 +209,8 @@ bool trajectoryWithinRouteCorridor(
             //   0.0, 1.0
             // )
             const double rx = state.x_m - a.x_m;
-            const double ry = state.x_m - a.y_m;
-            const double t = std::clamp(rx * dx + ry * dy / length_squared, 0.0, 1.0); 
+            const double ry = state.y_m - a.y_m;
+            const double t = std::clamp((rx * dx + ry * dy) / length_squared, 0.0, 1.0); 
             // TODO 4:
             // Compute closest point Q on segment.
             //
