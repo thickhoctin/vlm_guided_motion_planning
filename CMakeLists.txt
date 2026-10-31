@@ -292,6 +292,14 @@ if(BUILD_TESTING)
         LongitudinalGuardRejectsOvershoot
         LongitudinalGuardInvalidInputs
         LongitudinalGuardAllowsBraking
+        
+        # P2.3D.4A.2 - Longitudinal diagnostics
+        BridgeLongitudinalDiagnosticDisabled
+        BridgeLongitudinalDiagnosticAcceptsCruise
+        BridgeLongitudinalDiagnosticRejectsStopAcceleration
+        BridgeLongitudinalDiagnosticAcceptsBraking
+        BridgeLongitudinalDiagnosticNoFeasible
+
     )
     
     

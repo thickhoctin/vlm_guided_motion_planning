@@ -76,6 +76,7 @@ class Command(ct.Structure):
         ("planner_steer_rad_right", ct.c_double),
         ("planner_acceleration_mps2", ct.c_double),
         ("planner_control_applied", ct.c_int),
+        ("planner_longitudinal_status", ct.c_int),
     ]
 
 
@@ -321,6 +322,13 @@ def main():
         command_step_count = 0
         control_source_switches = 0
 
+        # Longitudinal dianostics
+        longitudinal_counts = [0] * 5
+        previous_longitudinal_status = None
+
+        min_measured_accel = float("inf")
+        max_measured_accel = -float("inf")
+        measured_accel_count = 0
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -389,6 +397,33 @@ def main():
                     f"status={status}"
                 )
                 break
+
+            
+            longitudinal_status = (
+                command.planner_longitudinal_status
+            )
+
+            longitudinal_counts[longitudinal_status] += 1
+
+            if (
+                step % 10 == 0
+                or longitudinal_status
+                    != previous_longitudinal_status
+            ):
+                print(
+                    f"[LONG DIAG] step={step:03d} "
+                    f"status={longitudinal_status} "
+                    f"actual_speed={forward_speed:.3f} "
+                    f"target_speed={command.speed_mps:.3f} "
+                    f"planner_accel="
+                    f"{command.planner_acceleration_mps2:+.3f} "
+                    f"baseline_accel="
+                    f"{command.acceleration_mps2:+.3f}"
+                )
+
+            previous_longitudinal_status = (
+                longitudinal_status
+            )
 
             # Compare new steering command with the actual wheel-angle observation
             feedback_error = abs(command.steer_rad_right - steering_right)
@@ -504,7 +539,33 @@ def main():
             if remaining_wait > 0.0:
                 time.sleep(remaining_wait)
             velocity_after = vehicle.get_velocity()
+            forward_after = (
+                vehicle.get_transform().get_forward_vector()
+            )
 
+            speed_after_forward = (
+                velocity_after.x * forward_after.x
+                + velocity_after.y * forward_after.y
+            )
+
+            measured_accel = (
+                speed_after_forward - forward_speed
+            ) / DT
+
+            if not math.isfinite(measured_accel):
+                raise RuntimeError(
+                    "Nonfinite measured vehicle acceleration"
+                )
+
+            min_measured_accel = min(
+                min_measured_accel, measured_accel
+            )
+
+            max_measured_accel = max(
+                max_measured_accel, measured_accel
+            )
+
+            measured_accel_count += 1
             actual_speed = math.hypot(velocity_after.x, velocity_after.y)
             
             if step % 10 == 0:
@@ -522,6 +583,13 @@ def main():
                     f"steer_cmd={command.steer_rad_right:.3f} "
                     f"x={location.x:.2f} "
                     f"y={location.y:.2f}"
+                )
+                print("\n")
+                print(
+                    f"[LONG RESPONSE] step={step:03d} "
+                    f"accel_measured={measured_accel:+.3f} "
+                    f"accel_commanded="
+                    f"{command.acceleration_mps2:+.3f}"
                 )
 
                 forward = vehicle.get_transform().get_forward_vector()
@@ -619,7 +687,22 @@ def main():
         print(
             f"[METRICS] Planner steering applied: "
             f"{planner_applied_steps}/{controller_steps} steps"
+        )        
+        print(
+            "[METRICS] Longitudinal decisions "
+            f"not_evaluated={longitudinal_counts[0]} "
+            f"accepted={longitudinal_counts[1]} "
+            f"rejected={longitudinal_counts[2]} "
+            f"no_candidate={longitudinal_counts[3]} "
+            f"error={longitudinal_counts[4]}"
         )
+
+        if measured_accel_count:
+            print(
+                "[METRICS] Measured acceleration range: "
+                f"{min_measured_accel:+.3f} to "
+                f"{max_measured_accel:+.3f} m/s^2"
+            )
 
 
         # Existing code continues here.

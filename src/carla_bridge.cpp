@@ -318,6 +318,14 @@ if (config->planner_shadow_enabled >= 1) {
                 -selected.steering_rad;
 
             output->planner_acceleration_mps2 = selected.acceleration_mps2;
+            // Logitudinal diagnostic
+            const bool longitudinal_accepted = vlm_planning::longitudinalCommandRespectsTarget(
+                ego.speed_mps,
+                requested_speed_mps,
+                selected.acceleration_mps2,
+                config->dt_s
+            );
+            output->planner_longitudinal_status = longitudinal_accepted ? 1 : 2;
             if(config->planner_shadow_enabled == 2){
                 constexpr double max_steering_difference_rad = 0.04;
                 constexpr double stop_guard_margin_m = 5.0;
@@ -362,12 +370,14 @@ if (config->planner_shadow_enabled >= 1) {
             }   
         } else {
             output->planner_shadow_status = 2;
+            output->planner_longitudinal_status = 3;
         }
 
     } catch (const std::exception& error) {
         // Shadow planning errors must not interrupt
         // the already working P2.3C vehicle controller.
         output->planner_shadow_status = 3;
+        output->planner_longitudinal_status = 4;
 
         std::cerr
             << "[SHADOW PLANNER ERROR] "
@@ -375,6 +385,7 @@ if (config->planner_shadow_enabled >= 1) {
 
     } catch (...) {
         output->planner_shadow_status = 3;
+        output->planner_longitudinal_status = 4;
         std::cerr
             << "[SHADOW PLANNER ERROR] Unknown error\n";
     }

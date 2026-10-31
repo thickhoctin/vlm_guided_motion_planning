@@ -69,6 +69,14 @@ typedef struct {
     // 1 = selected planner steering
     // 0 = baseline steering
     int planner_control_applied;
+    
+    // Longitudinal planner diagnostic only.
+    // 0 = not evaluated
+    // 1 = target-compatible acceleration
+    // 2 = rejected by target guard
+    // 3 = no feasible planner candidate
+    // 4 = planner evaluation error
+    int planner_longitudinal_status;
 } VlmCarlaAckermannC;
 
 // Return codes:
