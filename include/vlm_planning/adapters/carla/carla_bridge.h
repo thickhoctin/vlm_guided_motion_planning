@@ -42,8 +42,11 @@ typedef struct {
     double stop_buffer_m;
     double approach_deceleration_mps2;
 
-    // 0 = disabled, 1 = evaluate planner without actuating.
+    // 0 = disabled, 
+    // 1 = evaluate planner without actuating / shadow planning
+    // 2 = Experimental planner-assisted steering
     int planner_shadow_enabled;
+    double stop_response_time_s;
 } VlmCarlaConfigC;
 
 typedef struct {
@@ -63,6 +66,9 @@ typedef struct {
 
     double planner_steer_rad_right;
     double planner_acceleration_mps2;
+    // 1 = selected planner steering
+    // 0 = baseline steering
+    int planner_control_applied;
 } VlmCarlaAckermannC;
 
 // Return codes:
