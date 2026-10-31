@@ -86,4 +86,12 @@ double computeStopBufferWithResponseDelay(
     double response_time_s
 );
 
+[[nodiscard]]
+bool longitudinalCommandRespectsTarget(
+    double current_speed_mps,
+    double target_speed_mps,
+    double proposed_acceleration_mps2,
+    double dt_s
+);
+
 } // namespace vlm_planning

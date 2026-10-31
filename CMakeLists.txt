@@ -285,6 +285,13 @@ if(BUILD_TESTING)
         ScoreSteeringChangeReorders
         ScoreSteeringChangeUsesReference
         ScoreSteeringChangeInvalid
+        
+        # P2.3D.4A - Longitudinal target guard
+        LongitudinalGuardAcceptsAcceleration
+        LongitudinalGuardRejectsAccelerationAtStop
+        LongitudinalGuardRejectsOvershoot
+        LongitudinalGuardInvalidInputs
+        LongitudinalGuardAllowsBraking
     )
     
     

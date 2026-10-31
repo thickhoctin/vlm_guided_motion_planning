@@ -516,4 +516,61 @@ double computeStopBufferWithResponseDelay(
     return compensated_buffer;
 }
 
+bool longitudinalCommandRespectsTarget(
+    double current_speed_mps,
+    double target_speed_mps,
+    double proposed_acceleration_mps2,
+    double dt_s
+) {
+    // TODO 1:
+    // Validate:
+    // - all values finite
+    // - speeds >= 0
+    // - dt_s > 0
+    // Throw std::invalid_argument on invalid input.
+    if(!std::isfinite(current_speed_mps) || current_speed_mps < 0.0 ||
+        !std::isfinite(target_speed_mps) || target_speed_mps < 0.0 ||
+        !std::isfinite(proposed_acceleration_mps2) ||
+        !std::isfinite(dt_s) || dt_s <= 0.0){
+        throw std::invalid_argument("Invalid longitudinal inputs");
+    }
+    // TODO 2:
+    // Predict the next speed:
+    //
+    // predicted_speed =
+    //     current_speed_mps
+    //     + proposed_acceleration_mps2 * dt_s
+    const double predicted_speed = current_speed_mps + proposed_acceleration_mps2 * dt_s;
+    // TODO 3:
+    // Reject nonfinite predicted speed.
+    if(!std::isfinite(predicted_speed)){
+        throw std::invalid_argument("Invalid predicted speed");
+    }
+    // TODO 4:
+    // If current_speed >= target_speed:
+    //     reject positive acceleration.
+    //
+    // Otherwise:
+    //     reject positive acceleration if the
+    //     predicted speed overshoots target_speed.
+    //
+    // Use a small numerical tolerance, e.g. 1e-9.
+    constexpr double tolerance = 1e-9;
+    if (current_speed_mps >= target_speed_mps && proposed_acceleration_mps2 > 0.0){
+        return false;
+    }
+    if(predicted_speed > target_speed_mps + tolerance && proposed_acceleration_mps2 > 0.0){
+        return false;
+    }
+    // TODO 5:
+    // Reject predicted reverse motion below -1e-9.
+    //
+    // Return true otherwise.
+    
+    if(predicted_speed < -tolerance){
+        return false;
+    }
+    return true;
+}
+
 } // namespace vlm_planning
