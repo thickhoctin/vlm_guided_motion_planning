@@ -5,6 +5,7 @@
 #include "vlm_planning/adapters/carla/carla_adapter.h"
 #include "vlm_planning/control/pure_pursuit.h"
 #include "vlm_planning/control/trajectory_tracking.h"
+#include "vlm_planning/safety/collision_check.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -12,7 +13,7 @@
 #include <exception>
 #include <iostream>
 #include <algorithm>
-
+#include <array>
 
 extern "C" int vlm_carla_control_step(
     const VlmCarlaObservationC* observation,
@@ -49,9 +50,15 @@ extern "C" int vlm_carla_control_step(
                 "Invalid route-end stopping configuration"
             );
         }
+        if (!std::isfinite(config->stop_response_time_s) ||
+            config->stop_response_time_s < 0.0) {
+            throw std::invalid_argument(
+                "Invalid stopping response time"
+            );
+        }
 
-        if (config->planner_shadow_enabled != 0 &&
-            config->planner_shadow_enabled != 1) {
+        if (config->planner_shadow_enabled < 0 ||
+            config->planner_shadow_enabled > 2) {
             throw std::invalid_argument(
                 "Invalid planner shadow mode"
             );
@@ -141,11 +148,16 @@ extern "C" int vlm_carla_control_step(
             if(!metrics.has_value()){
                 throw std::invalid_argument("Stopping profile requires a path");
             }
+            const double effective_stop_buffer_m = vlm_planning::computeStopBufferWithResponseDelay(
+                config->stop_buffer_m,
+                ego.speed_mps,
+                config->stop_response_time_s
+            );
             requested_speed_mps = vlm_planning::computeStopApproachSpeedLimit(
-            metrics->remaining_distance_m,
-            target.speed_mps,
-            config->approach_deceleration_mps2,
-            config->stop_buffer_m
+                metrics->remaining_distance_m,
+                target.speed_mps,
+                config->approach_deceleration_mps2,
+                effective_stop_buffer_m
             );
         }
 
@@ -206,7 +218,7 @@ extern "C" int vlm_carla_control_step(
             output->remaining_distance_m = metrics->remaining_distance_m;
         }
         
-if (config->planner_shadow_enabled == 1) {
+if (config->planner_shadow_enabled >= 1) {
     // Shadow planning must never replace or invalidate
     // the existing proven controller command.
     try {
@@ -297,8 +309,49 @@ if (config->planner_shadow_enabled == 1) {
             output->planner_steer_rad_right =
                 -selected.steering_rad;
 
-            output->planner_acceleration_mps2 =
-                selected.acceleration_mps2;
+            output->planner_acceleration_mps2 = selected.acceleration_mps2;
+            if(config->planner_shadow_enabled == 2){
+                constexpr double max_steering_difference_rad = 0.04;
+                constexpr double stop_guard_margin_m = 5.0;
+                constexpr double max_active_cte_m = 0.5;
+                constexpr double min_target_speed_mps = 0.5;
+                // Require the current vehicle to be close to the reference route
+                const bool close_to_route = metrics.has_value() && std::abs(metrics->cross_track_error_m) <= max_active_cte_m;
+
+                // The planner can't act if it's near route-end
+                const bool far_from_stop = metrics.has_value() && metrics->remaining_distance_m > config->stop_buffer_m + stop_guard_margin_m;
+                const bool speed_allowed = requested_speed_mps >= min_target_speed_mps;
+
+                // The planner can't suddenly request steering far from the baseline controller
+                const bool steering_difference_allowed =
+                    std::isfinite(output->planner_steer_rad_right) &&
+                    std::abs(output->planner_steer_rad_right - output->steer_rad_right) <= max_steering_difference_rad + 1e-9;
+                if(close_to_route && far_from_stop && speed_allowed && steering_difference_allowed){
+                    // Predict the steering choosen by the planner
+                    const vlm_planning::BicycleControl guarded_control(
+                        selected.steering_rad,
+                        accel
+                    );
+                    const auto guarded_trajectory = vlm_planning::simulateBicycleTrajectory(
+                        ego,
+                        guarded_control,
+                        params,
+                        horizon_steps,
+                        config->dt_s,
+                        vlm_planning::IntegrationMethod::Midpoint
+                    );
+                    const bool inside_corridor = vlm_planning::trajectoryWithinRouteCorridor(
+                        guarded_trajectory,
+                        reference,
+                        route_corridor_half_width_m
+                    );
+                    // Change only the steering command
+                    if(inside_corridor){
+                        output->steer_rad_right = output->planner_steer_rad_right;
+                        output->planner_control_applied = 1;
+                    }
+                }
+            }   
         } else {
             output->planner_shadow_status = 2;
         }
