@@ -17,12 +17,21 @@ SIMULATION_STEPS = 500
 TARGET_SPEED_MPS = 2.5
 STOP_BUFFER_M = 5.0
 APPROACH_DECEL_MPS2 = 0.7
-STOPPED_SPEED_MPS = 0.15
+# STOPPED_SPEED_MPS = 0.15
+STOP_STABLE_SPEED_MPS = 0.05
+STOP_STABLE_TICKS = 20
+MAX_STOP_ZONE_TICKS = 120
+
 PLAYBACK_SPEED = 1.0
 STOP_DISPLAY_SECONDS = 8.0
 STOP_RESPONE_TIME_S = 0.6
 STOP_ERROR_TOLERANCE_M = 0.5
-PLANNER_MODE = 2 # 0: baseline 1:shadow 2:planner steering
+# PLANNER_MODE = 2 # 0: baseline 1:shadow 2:planner steering
+# Choose planner mode from cli
+PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
+ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
+FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
+
 STEERING_RATE_RADPS = 0.4
 
 class Observation(ct.Structure):
@@ -78,6 +87,28 @@ class Command(ct.Structure):
         ("planner_control_applied", ct.c_int),
         ("planner_longitudinal_status", ct.c_int),
     ]
+
+# Stable stop counter
+def next_stop_streak(
+    streak: int,
+    speed_mps: float,
+    target_speed_mps: float,
+    remaining_m: float,
+    vehicle_moved: bool
+) -> int:
+    # Never identify the initial stationary vehicle
+    # as a successful stop.
+    in_stop_zone = (
+        vehicle_moved
+        and target_speed_mps <= STOP_STABLE_SPEED_MPS
+        and remaining_m <= STOP_BUFFER_M + 1.0
+    )
+
+    # Require consecutive slow observations.
+    if in_stop_zone and speed_mps < STOP_STABLE_SPEED_MPS:
+        return streak + 1
+
+    return 0
 
 
 def build_reference(start, speed_mps):
@@ -173,6 +204,14 @@ def connect_or_launch_carla():
 
 
 def main():
+    
+    if ACKERMANN_ACCEL_POLICY not in {
+        "baseline", "fixed_stop"
+    }:
+        raise ValueError(
+            "Unknown Ackermann acceleration policy"
+        )
+
     if not LIBRARY.exists():
         raise FileNotFoundError(
             f"Build the C++ bridge first: {LIBRARY}"
@@ -264,6 +303,21 @@ def main():
 
         vehicle.set_autopilot(False)
         update_spectator(world, vehicle)
+        
+        pid = vehicle.get_ackermann_controller_settings()
+
+        print(
+            f"[PID SETTINGS] "
+            f"speed=({pid.speed_kp}, {pid.speed_ki}, "
+            f"{pid.speed_kd}) "
+            f"accel=({pid.accel_kp}, {pid.accel_ki}, "
+            f"{pid.accel_kd})"
+        )
+
+        print(
+            f"[EXPERIMENT] planner_mode={PLANNER_MODE} "
+            f"accel_policy={ACKERMANN_ACCEL_POLICY}"
+        )
         world.tick()
 
         RouteArray = Waypoint * len(reference)
@@ -329,6 +383,18 @@ def main():
         min_measured_accel = float("inf")
         max_measured_accel = -float("inf")
         measured_accel_count = 0
+
+        # Stable stop dianostics:        
+        stop_stable = False
+        stop_success = False
+        stop_streak = 0
+        max_stop_streak = 0
+        stop_zone_ticks = 0
+        vehicle_moved = False
+
+        severe_accel_ticks = 0
+        zero_target_throttle_ticks = 0
+
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -399,6 +465,78 @@ def main():
                 break
 
             
+            # The C++ metrics and the speed observation
+            # now correspond to the SAME simulator frame.
+            observed_speed = math.hypot(
+                velocity.x, velocity.y
+            )
+
+            if observed_speed >= 0.5:
+                vehicle_moved = True
+
+            in_stop_zone = (
+                vehicle_moved
+                and command.speed_mps <= STOP_STABLE_SPEED_MPS
+                and command.remaining_distance_m
+                    <= STOP_BUFFER_M + 1.0
+            )
+
+            if in_stop_zone:
+                stop_zone_ticks += 1
+
+            previous_streak = stop_streak
+
+            stop_streak = next_stop_streak(
+                stop_streak,
+                observed_speed,
+                command.speed_mps,
+                command.remaining_distance_m,
+                vehicle_moved
+            )
+
+            max_stop_streak = max(
+                max_stop_streak, stop_streak
+            )
+
+            if previous_streak > 0 and stop_streak == 0:
+                print(
+                    f"[STOP RESET] step={step} "
+                    f"speed={observed_speed:.3f}"
+                )
+
+            if stop_streak >= STOP_STABLE_TICKS:
+                stop_stable = True
+
+                stop_error_m = (
+                    command.remaining_distance_m
+                    - STOP_BUFFER_M
+                )
+
+                stop_success = (
+                    abs(stop_error_m)
+                    <= STOP_ERROR_TOLERANCE_M
+                )
+
+                print(
+                    f"[STOP SETTLED] step={step} "
+                    f"speed={observed_speed:.3f} "
+                    f"stable_ticks={stop_streak}"
+                )
+
+                print(
+                    f"[STOP ACCURACY] "
+                    f"error={stop_error_m:+.3f}m "
+                    f"target_met={stop_success}"
+                )
+                break
+
+            if stop_zone_ticks >= MAX_STOP_ZONE_TICKS:
+                print(
+                    f"[STOP TIMEOUT] step={step} "
+                    f"longest_streak={max_stop_streak}"
+                )
+                break
+
             longitudinal_status = (
                 command.planner_longitudinal_status
             )
@@ -510,6 +648,21 @@ def main():
                         "Shadow planning failed"
                     )
 
+            
+            # Experiment A keeps the exact old behavior.
+            ackermann_acceleration = (
+                command.acceleration_mps2
+            )
+
+            # Experiment B changes only the acceleration
+            # magnitude when the requested speed is zero.
+            if (
+                ACKERMANN_ACCEL_POLICY == "fixed_stop"
+                and command.speed_mps <= STOP_STABLE_SPEED_MPS
+            ):
+                ackermann_acceleration = (
+                    FIXED_STOP_ACCEL_LIMIT_MPS2
+                )
 
             # Record the C++ tracking metrics
             cross_track_errors.append(command.cross_track_error_m)
@@ -518,7 +671,7 @@ def main():
                     steer=command.steer_rad_right,
                     steer_speed=command.steer_speed_radps,
                     speed=command.speed_mps,
-                    acceleration=command.acceleration_mps2,
+                    acceleration=ackermann_acceleration,
                     jerk=0.0
                 )
             )
@@ -552,6 +705,38 @@ def main():
                 speed_after_forward - forward_speed
             ) / DT
 
+            # Compare 2 accel measurements
+            acceleration_world = vehicle.get_acceleration()
+            forward_after = (vehicle.get_transform().get_forward_vector())
+            acceleration_carla_forward = (
+                acceleration_world.x * forward_after.x +
+                acceleration_world.y * forward_after.y +
+                acceleration_world.z * forward_after.z
+            )
+            actual_control_after = vehicle.get_control()
+            simulation_dt = world.get_snapshot().timestamp.delta_seconds
+             # Capture the whole braking region and any spikes.
+            report_longitudinal = (
+                step % 10 == 0
+                or step >= 215
+                or abs(measured_accel) > 6.0
+            )
+
+            if report_longitudinal:
+                print(
+                    f"[LONG PHYS] step={step:03d} "
+                    f"dt={simulation_dt:.3f} "
+                    f"v_before={forward_speed:+.3f} "
+                    f"v_after={speed_after_forward:+.3f} "
+                    f"dvdt={measured_accel:+.3f} "
+                    f"carla_accel="
+                    f"{acceleration_carla_forward:+.3f} "
+                    f"target_speed={command.speed_mps:.3f} "
+                    f"ack_accel_limit="
+                    f"{abs(ackermann_acceleration):.3f} "
+                    f"throttle={actual_control_after.throttle:.3f} "
+                    f"brake={actual_control_after.brake:.3f}"
+                )
             if not math.isfinite(measured_accel):
                 raise RuntimeError(
                     "Nonfinite measured vehicle acceleration"
@@ -607,31 +792,7 @@ def main():
                         )
                     )
                 )
-            if(command.remaining_distance_m <= STOP_BUFFER_M + 1.0
-               and actual_speed <= STOPPED_SPEED_MPS):
-                stop_success = True
-                print(
-                    f"[STOP SUCCESS] step={step} "
-                    f"speed={actual_speed:.3f}m/s "
-                    f"remaining={command.remaining_distance_m:.2f}m"
-                )
-                                
-                stop_error_m = (
-                    command.remaining_distance_m - STOP_BUFFER_M
-                )
 
-                within_tolerance = (
-                    abs(stop_error_m) <= STOP_ERROR_TOLERANCE_M
-                )
-
-                print(
-                    f"[STOP ACCURACY] "
-                    f"error={stop_error_m:+.2f}m "
-                    f"tolerance={STOP_ERROR_TOLERANCE_M:.2f}m "
-                    f"target_met={within_tolerance}"
-                )
-
-                break
 
         final_location = vehicle.get_location()
         # P2.3C: Summarize tracking performance.
@@ -696,6 +857,27 @@ def main():
             f"no_candidate={longitudinal_counts[3]} "
             f"error={longitudinal_counts[4]}"
         )
+        
+        print(
+            "[METRICS] Stable stop: "
+            f"{stop_stable}"
+        )
+
+        print(
+            "[METRICS] Longest stop streak: "
+            f"{max_stop_streak} ticks"
+        )
+
+        print(
+            "[METRICS] Severe acceleration ticks: "
+            f"{severe_accel_ticks}"
+        )
+
+        print(
+            "[METRICS] Throttle while target zero: "
+            f"{zero_target_throttle_ticks} ticks"
+        )
+
 
         if measured_accel_count:
             print(
