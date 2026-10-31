@@ -17,6 +17,9 @@ struct TrajectoryScoreConfig {
     double position_weight{1.0};
     double speed_weight{1.0};
     double steering_weight{1.0};
+
+    double steering_change_weight{0.0};
+    double steering_reference_rad{0.0};
 };
 
 // Returns the original index of the best feasible candidate.

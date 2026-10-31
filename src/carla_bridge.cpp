@@ -270,7 +270,7 @@ if (config->planner_shadow_enabled >= 1) {
 
         // The objective is the forward route target,
         // including the P2.3C stopping-speed limit.
-        const vlm_planning::TrajectoryScoreConfig score{
+        vlm_planning::TrajectoryScoreConfig score{
             target.x_m,
             target.y_m,
             requested_speed_mps,
@@ -278,6 +278,10 @@ if (config->planner_shadow_enabled >= 1) {
             2.0,  // Speed weight
             0.1   // Steering-effort weight
         };
+        // Initial weight MUST TUNE LATER
+        score.steering_change_weight = 20.0;
+
+        score.steering_reference_rad = ego.steering_rad;
 
         // TODO 3 concept: reuse the planner you
         // implemented in P2.2.

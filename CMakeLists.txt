@@ -277,7 +277,14 @@ if(BUILD_TESTING)
         BridgePlannerModeOffRouteFallback
         BridgePlannerModeInvalid
         BridgePlannerModeDeterministic
-
+        BridgeRateBaselineBound
+        BridgeRatePlannerBound
+        BridgeRateDisabledComparison
+        BridgeRateNearStopFallback
+        # P2.3D.3C - Smoothness-aware scoring
+        ScoreSteeringChangeReorders
+        ScoreSteeringChangeUsesReference
+        ScoreSteeringChangeInvalid
     )
     
     

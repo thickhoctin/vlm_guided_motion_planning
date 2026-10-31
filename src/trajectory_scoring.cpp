@@ -27,7 +27,10 @@ std::optional<std::size_t> selectBestCandidate(
         config.steering_weight < 0.0 ||
         (config.position_weight == 0.0 &&
          config.speed_weight == 0.0 &&
-         config.steering_weight == 0.0)) {
+         config.steering_weight == 0.0) ||
+        !std::isfinite(config.steering_change_weight) ||
+        !std::isfinite(config.steering_reference_rad) ||
+        config.steering_change_weight < 0.0) {
         throw std::invalid_argument("Invalid scoring weights");
     }
 
@@ -80,9 +83,11 @@ std::optional<std::size_t> selectBestCandidate(
         // + steering_weight * steering_rad*steering_rad
         //
         // Store the result in a variable named cost.
+        const double steering_change = candidate.control.steering_rad - config.steering_reference_rad;
         const double weightedCost = config.position_weight * (dx * dx + dy * dy)
             + config.speed_weight * dv *dv 
-            + config.steering_weight * candidate.control.steering_rad * candidate.control.steering_rad;
+            + config.steering_weight * candidate.control.steering_rad * candidate.control.steering_rad
+            + config.steering_change_weight * steering_change * steering_change;
         // TODO 4:
         // Reject nonfinite cost using std::isfinite(cost).
         if(!std::isfinite(weightedCost)){
