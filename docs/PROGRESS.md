@@ -1,48 +1,45 @@
 # Progress and Evidence Log
 
-Updated: **2026-10-26**. **Current lesson: P2.0.2D** — coordinate frames and CARLA adapter conventions; P2.0.2C unit verification remains deferred. Progress is not equal to completion of the entire P2.0 stage.
+Updated **2026-10-31**. **Current stage: P2.3D.3C demonstrated locally; next: P2.3D.4A — guarded longitudinal control.** Do not conflate P2.3 driving integration with the planned P2.4 VLM stage.
 
-## Milestone board
+## Milestones
 
-| Milestone | Status | Evidence / limitation |
+| Milestone | Status | Evidence and qualification |
 | --- | --- | --- |
-| P2.0.1 — Original repository audit | Completed for GitHub baseline | Inspected `material_aware_embodied_ai` public/connected repository snapshot at `c6371de`; local implementation may be newer |
-| P2.0.2A — C++20 + CMake smoke test | Locally reported passed | Developer supplied terminal output showing `1/1` CTest passing |
-| P2.0.2B — Named-test framework | Locally reported passed | Developer reported resolving `SmokeCpp20` CTest command and passing test; test files intentionally local-only |
-| P2.0.2C — Units contracts | Deferred verification | No named unit-test evidence; remote header declares a `constexpr` function without its definition visible to consumers |
-| P2.0.2D — Frame and timing contracts | **Current** | Developer requested continuing; first frame-contract exercise pending |
-| P2.0.3 — CARLA environment | Not started | Windows packaged server / WSL2 client planned |
-| P2.0.4 — Robust CMake/test setup | Not started | Production build uses `-DBUILD_TESTING=OFF`; CTest suite stays local-only by design |
-| P2.1 – P2.7 | Not started | Curriculum only; no experiments claimed |
+| P2.0 — C++20, CMake, frames, CARLA setup | Completed for development prototype | CARLA 0.9.16 launches/connects; local C++ builds and tests; original units issue now historical, re-audit if needed |
+| P2.1 — Vehicle dynamics | Completed locally | Bicycle Euler/midpoint and limits with named CTest cases |
+| P2.2 — Classical candidate planner and safety primitives | Completed for prototype | Candidate simulation, scoring, circle checks, corridor filtering, braking fallback evaluation; no production-safety claim |
+| P2.3 — CARLA integration | In progress | Real CARLA simulation uses scripted 14-waypoint reference and C++ bridge |
+| P2.3D.1 — Shadow planning | Demonstrated | Planner evaluates nine candidates but baseline drives |
+| P2.3D.2A/2B — Route corridor and planner integration | Completed locally | Corridor-constrained feasibility + tests and CARLA logs |
+| P2.3D.2C — Stop-response compensation | Completed locally | 182/182 tests at that checkpoint; logged near-stop error −0.10 m in one CARLA run |
+| P2.3D.3A — Guarded steering arbitration | Completed locally | 188/188 tests; mode-2 steering applied, Pure Pursuit fallback near route end |
+| P2.3D.3B — Steering-rate validation and metrics | Completed locally | 192/192 tests; baseline-vs-planner rate-limited CARLA runs |
+| P2.3D.3C — Smoothness-aware scoring | **Completed locally** | **195/195 tests**; mode-2 with steering-change weight 20.0, measured steering metrics |
+| P2.3D.4A — Longitudinal control | **Next; not yet implemented** | Need API/actuator semantics, no-acceleration-at-stop guard, tests, safe fallback |
+| P2.4 — VLM behavior proposals | Not started | No live VLM or learned driving decisions |
+| P2.5–P2.7 — Learned trajectories, rigorous benchmarking, portfolio | Future | Protocols exist, not completed |
 
-## Confirmed activity
+## Recorded CARLA comparison (single runs)
 
-- 2026-10-26: Activated `vlm_guided_motion_planning` as a standalone project.
-- 2026-10-26: Selected CARLA 0.9.16 as initial 3D simulator target; CommonRoad and FRENETIX reserved for later benchmarking; SUMO optional.
-- 2026-10-26: Original project GitHub source audited read-only for geometry, camera transforms, image and inference code; no wholesale duplication approved.
-- 2026-10-26: Developer created a local CMake C++20 project, debugged target-name and standard errors, then supplied a successful `1/1` smoke CTest run.
-- 2026-10-26: Developer adopted a named-test runner modeled on the old `scene_core_tests.cpp` with `p20_test_functions.inc` and reported the renamed test passing after CTest registration correction.
-- 2026-10-26: The developer pointed out a repeated `kmhToMps()` proposal; future lessons must inspect existing files before suggesting definitions.
-- 2026-10-26: Developer explicitly requested keeping C++ tests local and not uploading them to the production repository; testing documentation updated accordingly.
-- 2026-10-26: Earlier GitHub `4d63f7e` showed a `units.h` placeholder. Newer GitHub `02aa835` changed the header to a `constexpr` declaration without a definition; `src/units.cpp` defines the function, but CMake still exposes only an INTERFACE library. Consumers still lack a reliably linked definition. This remains open, without assuming the local checkout is identical.
+| Measurement | Mode 0, rate-limited | Mode 2, rate-limited | Mode 2 + steering-change cost |
+| --- | ---: | ---: | ---: |
+| CTE RMSE (m) | 0.141 | 0.141 | **0.137** |
+| Max |CTE| (m) | 0.263 | 0.263 | 0.263 |
+| RMS per-step steering command difference (rad) | 0.00360 | 0.00401 | **0.00251** |
+| Maximum per-step steering command difference (rad) | 0.02289 | 0.02169 | **0.01267** |
+| Max physical wheel-angle step (rad) | 0.01990 | 0.01989 | **0.01267** |
+| Recorded stop error relative to 5 m buffer (m) | −0.43 | +0.03 | −0.30 |
+| Planner steering accepted | 0/237 | 179/227 | 180/232 |
+| Controller-source switches | 0 | 1 | 1 |
 
-## Current acceptance checklist
+- The smoothness-cost experiment reduced mode-2 RMS steering change by ~37% relative to mode 2 without that penalty **in one run**. Do not extrapolate a general performance improvement.
+- The recorded stop event uses speed ≤0.15 m/s; it is not always the final fully stationary pose. Physical deceleration behavior near the endpoint needs inspection.
+- CARLA inputs use scripted map waypoints and simulator state, not camera-based perception. No dynamic obstacles were provided to planner.
+- Local tests are deliberately excluded from GitHub; these numbers are developer-provided logs, **not GitHub CI results**.
 
-- [x] Separate new project exists and is connected through GitHub.
-- [x] Existing project audit has reuse candidates (GitHub baseline, not all latest local code).
-- [x] C++20 + CTest smoke run reported passing locally.
-- [x] Named CTest registration reported passing locally.
-- [x] Record the developer's policy: **do not upload tests to the production repository**. Keep using local tests.
-- [ ] Resolve duplicate/inconsistent `kmhToMps` definitions with the developer; keep exactly one implementation.
-- [ ] Confirm named unit conversion tests, including `36 km/h = 10 m/s`, zero and negative cases.
-- [ ] Confirm clean-clone production configure/build with `-DBUILD_TESTING=OFF` and separately verify local-only CTest.
-- [ ] Define CARLA ↔ planner coordinate/frame/timestamp contracts.
-- [ ] Install and validate CARLA (not yet attempted).
+## Immediate task
 
-## Next mentoring action
+P2.3D.4A: design bounded planner longitudinal assistance, retain the baseline stop-speed envelope, reject positive acceleration at a zero speed target, and inspect CARLA Ackermann command vs observed vehicle response. Prefer a **separate, opt-in experimental mode** with deterministic unit/bridge tests before any new CARLA run.
 
-Proceed to **P2.0.2D coordinate-frame conventions**, numerical example, and a small local-only test exercise. Do not ask the developer to upload tests. Track the separate unit-definition issue without claiming it is verified; CARLA setup follows frame contracts.
-
-## Previous repository context
-
-`thickhoctin/material_aware_embodied_ai` reached P1.10 TODO 50B (RGB image → C++ preprocessing → ONNX material mask) as reported by the developer. TODO 50C (confidence-aware RGB-D/material fusion) was remaining at this handoff. That repo is **separate**, and no changes to it are implied by this project.
+No docs refresh is required every session unless the developer asks.

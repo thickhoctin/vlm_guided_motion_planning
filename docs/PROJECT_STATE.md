@@ -1,52 +1,60 @@
-# Project State — Audited GitHub Snapshot
+# Project State — GitHub and Local Evidence
 
-As of **2026-10-26**, before this documentation commit:
+Updated: **2026-10-31**. Repository `thickhoctin/vlm_guided_motion_planning`, private, branch `main`.
 
-- Repository: `thickhoctin/vlm_guided_motion_planning` (private), branch `main`.
-- Source baseline SHA: `4d63f7eda22205f1163a2f01b46ee6dee42b619f` (commit message: "add units.cpp for km/h to m/s conversion function").
-- Developer local checkout: `/home/thickhoctin/cpp_projects/vlm_guided_motion_planning` on WSL2 Ubuntu 24.04.
-- Hardware: NVIDIA RTX 3070 Ti (8 GB); Windows host and Linux toolchain.
-- These observations describe **GitHub**; recent local edits may differ.
+## Source provenance
 
-## Tracked GitHub source files at the baseline
+- GitHub source snapshot inspected **before this documentation update**: `2c27ac2782c8479210fcfd68c340879e5ff85a1f` (2026-10-31; message: `add stop with respone`).
+- WSL2 checkout reported at `~/cpp_projects/vlm_guided_motion_planning`; Windows packaged **CARLA 0.9.16**, WSL2 Ubuntu 24.04 / Conda `carla-vlm`, Tesla Model 3 on `Town01_Opt`.
+- User's local branch is **ahead of that inspected GitHub source in at least some lessons**: the 195-test result and most recent smoothness-aware steering CARLA run are confirmed by shared local output, **not verified as pushed code**. Do not silently equate local code with main.
+- **No repository source files were changed by the 2026-10-31 docs refresh.**
 
-`.gitignore`  
-`CMakeLists.txt`  
-`README.md`  
-`include/vlm_planning/common/units.h`  
-`src/units.cpp`
+## Implemented components present in GitHub
 
-No `tests/` files are tracked. **This is the developer's explicit production-repository policy**, not a request to upload them. Local CTest results cannot be reproduced from a clean GitHub checkout without the separately retained test files.
+| File / subsystem | Implementation |
+| --- | --- |
+| `src/bicycle_model.cpp` | Euler / midpoint kinematic bicycle steps, speed/steering/acceleration and steering-rate validation |
+| `src/control_sampling.cpp`, `src/candidate_trajectories.cpp` | 3×3 discrete candidate controls and trajectory simulation |
+| `src/collision_check.cpp` | Circle collision and reference-route corridor feasibility checks |
+| `src/trajectory_scoring.cpp`, `src/planner.cpp` | Weighted terminal-cost selection, feasibility filtering, braking fallback evaluation |
+| `src/pure_pursuit.cpp`, `src/trajectory_tracking.cpp` | Pure Pursuit, lookahead, path metrics, speed controller and stop approach profile |
+| `src/carla_adapter.cpp`, `src/carla_bridge.cpp` | CARLA/world-to-planner conversion, C ABI, Ackermann commands, shadow and guarded steering modes |
+| `scripts/drive_carla_cpp.py` | CARLA startup/connection, route spawning, vehicle actuation, logging and stop reporting |
 
-## Verified source issues (line numbers are from GitHub at the SHA above)
+Local P2.3D.3C extends scoring with a measured-steering change penalty. **Verify that extension is pushed before claiming it is present in GitHub main.**
 
-| Severity | Location | Root cause and consequence | Recommended next action |
-| --- | --- | --- | --- |
-| **Accepted policy** | `.gitignore:91–92` (`/tests/*`) | New test files are ignored as intended, so they remain local | Respect local-only tests; note the loss of remote CI test reproducibility |
-| **Known build limitation** | `CMakeLists.txt:35` | The test executable refers to intentionally untracked files | Configure clean production checkouts with `-DBUILD_TESTING=OFF`; run CTest locally with local files present |
-| **Bug (updated main)** | `include/vlm_planning/common/units.h:6–8` | At GitHub `02aa835`, the header declares `constexpr kmhToMps` without providing its definition; callers cannot rely on the definition being available | Choose one implementation strategy and test it locally; avoid duplicating this function |
-| **Warning** | `src/units.cpp:1–6` | The function definition lives in a separate `.cpp` that the INTERFACE-only target does not compile; it also includes `"units.h"` rather than the public include path | Prefer one header-only `constexpr` definition, or switch to a compiled target with a non-`constexpr` header declaration |
-| **Warning** | `CMakeLists.txt:15–21` | `vlm_planning_core` is an INTERFACE target; `src/units.cpp` is not compiled into any target | Decide whether the library is header-only (then remove/ignore the duplicate implementation) or compiled STATIC |
-| **Improvement** | `CMakeLists.txt:8,12` | `CMAKE_CXX_EXTENSIONS OFF` is set twice | Delete the duplicate setting when cleaning CMake |
-| **Improvement** | `CMakeLists.txt:14,33,44` | Legacy `vmp` naming persists in comments | Use `vlm_planning` consistently |
+## Verified local outcomes (developer logs)
 
-No code was modified by creating these documentation files. These findings are actionable but not evidence that the local checkout is currently broken. The user reported locally passing tests.
+- **195/195 CTest passed locally** (2026-10-31). Test sources under `/tests/*` are intentionally ignored and unavailable in the GitHub repository.
+- Mode 0 with steering-rate `0.4 rad/s`: CTE RMSE `0.141 m`; max command step `0.02289 rad`; RMS command step `0.00360 rad`; reported near-stop error `−0.43 m`.
+- Mode 2 before steering-change cost: CTE RMSE `0.141 m`; RMS command step `0.00401 rad`; reported stop error `+0.03 m`; planner steering applied `179/227` steps.
+- Mode 2 with steering-change cost `20.0`: CTE RMSE `0.137 m`; max command step `0.01267 rad`; RMS command step `0.00251 rad`; max physical wheel step `0.01267 rad`; near-stop error `−0.30 m`; planner steering applied `180/232` steps.
+- These are **single scenario runs**, not repeats/held-out results; the C++ planner retains only **steering** actuation authority in mode 2.
 
-## What is implemented versus planned?
+## Open engineering risks and next work
 
-**Present in GitHub source:** a CMake C++20 scaffold, an INTERFACE core target, a `constexpr` units declaration and a separate uncompiled source definition, and the root README. The newest inspected source commit is `02aa835` (2026-10-26).
+1. **P2.3D.4A:** the planner sometimes proposes positive acceleration while the classical target speed is zero near a stopping point. Define longitudinal acceptance criteria and avoid direct application without independent checks.
+2. CARLA's Ackermann `speed` is a setpoint; clarify and test how `acceleration` affects the simulated actuator. Do not treat the bicycle-model acceleration as measured CARLA acceleration.
+3. Current plan horizon is 10 × 0.05 s = **0.5 s** and current candidate set is nine discrete constant-control variants. Neither is a comprehensive obstacle-avoidance solution.
+4. Route corridor uses center-distance approximation; dynamic obstacle perception is not connected (CARLA planner currently receives an empty obstacle set).
+5. Implement per-step forward-speed / actual-acceleration diagnostics, final stationary stopping measurement, repeated runs, latency profiling, curves and failure scenarios.
+6. No VLM/camera-to-reasoning/behavior proposal integration has been demonstrated.
 
-**Intentionally local-only / not inspected in connected repo:** `tests/vlm_planning_tests.cpp`, `tests/p20_test_functions.inc`, successful `SmokeCpp20` runner, and any newer unit test changes.
+## Build and tests
 
-**Planned, not implemented:** C++ vehicle state and bicycle dynamics, trajectory candidates/collision checker/safety layer/controller, CARLA adapter, simulator install, VLM model/adapter, benchmarks, research results.
+In the WSL checkout **with the locally retained test files**:
 
-## Build invariant
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+```
 
-For the **production-only** source tree, use:
+From a clean production clone without test files:
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
 cmake --build build -j2
 ```
 
-The local named CTest suite is intentionally maintained outside GitHub and can only be executed in the developer's WSL checkout containing its private test files. No remote CI pass is claimed. This separation limits reproducibility, and may be reconsidered only if the developer asks.
+The 195-test result is user-provided local evidence, not a remotely reproducible CI claim.

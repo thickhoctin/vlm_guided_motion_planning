@@ -1,80 +1,60 @@
 # Curriculum — VLM-Guided Autonomous Motion Planning
 
-Version: 2026-10-26. Project target: a credible **3D CARLA + C++20 autonomous-driving research prototype** informed by pretrained vision-language models (VLMs) and benchmarked against non-ML baselines.
+Updated: **2026-10-31**. Goal: a credible **CARLA 0.9.16 + C++20 research prototype** that eventually combines pretrained vision-language guidance with independently validated classical trajectory planning.
 
-## The teaching contract
+## Teaching contract
 
-For every new topic: (1) what/why/when; (2) math and algorithms; (3) worked numerical example; (4) relevant C++20/Python constructs; (5) skeletal code with TODOs, using existing files where possible; (6) runnable tests and exact commands; (7) developer implementation; (8) review with file names and verified/pasted line-number distinction, severity Critical/Bug/Warning/Improvement; (9) progress only on confirmed passing evidence. Do not rewrite working code when a targeted correction suffices.
+For new lessons: concept and why → numerical worked example → relevant C++20 constructs → targeted changes to existing files → locally runnable TestCase tests, registry entries and CMake keywords → developer implementation → review and CARLA evidence. Never treat a plan as implemented, or fabricated tests as passed. Check existing types, functions, and repo source before adding duplicates.
 
-## P2.0 — Repository foundations, integration readiness
+## Current status
 
-Goal: isolated, testable C++20 foundation with a documented plan for CARLA.
+- **P2.0/P2.1/P2.2**: C++ foundations, bicycle dynamics, sampled trajectory planning and safety primitives implemented for research prototype (local developer reports passing tests).
+- **P2.3**: CARLA driving integration in progress. P2.3D.1 shadow planner, P2.3D.2 corridor + stopping, P2.3D.3A steering arbitration, P2.3D.3B rate limiting and P2.3D.3C smoothness scoring have been demonstrated.
+- **Latest local result:** **195/195 CTest passed**. In mode 2 with steering smoothness weight 20.0: RMS steering command difference 0.00251 rad, CTE RMSE 0.137 m and near-stop error −0.30 m on a single short CARLA route.
+- **Next:** **P2.3D.4A — planner longitudinal assistance (speed/acceleration arbitration and stopping guard)**, not yet completed.
+- **P2.4 VLM, P2.5 learned waypoint prediction, P2.6 rigorous benchmarks, P2.7 portfolio/interview preparation** remain future work.
 
-| Checkpoint | Outcome | Current status |
-| --- | --- | --- |
-| P2.0.1 | Read-only source audit of prior `material_aware_embodied_ai`; reuse decisions | GitHub baseline audited; newer local changes acknowledged |
-| P2.0.2A | New repo, C++20 CMake configuration, a compiling smoke test | Local build + smoke CTest reported passed |
-| P2.0.2B | Single named-test executable using `.inc` files and CTest registry | Local named test reported passed; test files intentionally local-only |
-| P2.0.2C | Units contracts, conversion tests, one authoritative function definition | Verification deferred; current remote implementation not build-linked |
-| P2.0.2D | Coordinate frames, handedness, timing, error contracts, interface diagrams | **Current** — teaching started |
-| P2.0.3 | CARLA packaged server on Windows, WSL2 client, RGB camera and test tick | Not started |
-| P2.0.4 | Warnings/sanitizers, local deterministic tests, and production build instructions | Not started |
+## P2.0 — Repository foundations (prototype completed)
 
-Gate: clean **production** build with `-DBUILD_TESTING=OFF`, **local-only** named CTest cases passing when local test sources are present, reviewed unit/frame contracts, and CARLA client/server smoke exercise. Do not claim remote CI tests are reproducible while test sources are intentionally not uploaded.
+C++20 build; independent core; named CTest locally; SI units; coordinate frames (CARLA handedness vs right-handed planner); CARLA Windows server / WSL2 Linux client. Test source intentionally stays local and is not reproducible in a fresh production GitHub clone. Production-only build: `-DBUILD_TESTING=OFF`.
 
-## P2.1 — Vehicle dynamics
+## P2.1 — Kinematic bicycle dynamics (prototype completed)
 
-- Kinematic bicycle state: position, heading, longitudinal velocity, acceleration, steering angle.
-- Learn wheelbase, slip-angle simplification, steering limits, integration timestep, explicit Euler versus improved integration, and validity assumptions.
-- Implement forward stepping with deterministic C++20 tests: stationary, straight, fixed-turn, reverse/signed-speed policy, limits, numerical stability.
-- Gate: verified invariants, numerical examples, expected trajectories and convergence checks.
+State and control representation; Euler/midpoint integration; stationary/straight/turn/brake dynamics; wheelbase, speed, acceleration, steering and steering-rate bounds; numerical invariants and tests. This is a simplified model, not a calibrated Tesla physics model.
 
-## P2.2 — Classical C++ motion planning and control
+## P2.2 — Classical C++ planning (prototype completed)
 
-- Time-parameterized trajectory states, candidate sampling, horizon and objective functions.
-- Braking distance, collision geometry, lane/road boundaries, dynamic feasibility and comfort/jerk.
-- Deterministic safety rejection and safe fallback when no candidate is feasible.
-- Add a trajectory-following controller (e.g., lateral steering and longitudinal control); a planned trajectory is not automatically a driven trajectory.
-- Gate: passing scenario tests and documented safety assumptions, with profiling for planner latency.
+3×3 steering/acceleration sampling, ten-step prediction horizon, terminal position/speed scoring, steering-effort and steering-change costs, circle-obstacle collision support, centerline corridor filtering and braking fallback evaluation. Current CARLA runner **does not feed real detected obstacles** to planner.
 
-## P2.3 — Driving scenarios and 3D simulation
+## P2.3 — CARLA execution, control and scenario tests (in progress)
 
-- Repeatable CARLA scenes: lane follow, static obstacle, crossing pedestrian, emergency stop, intersection/yield.
-- Synchronous simulation, sensor timestamps, ego tracking, traffic actors, deterministic seeds where supported.
-- Separate oracle-state perception for planner debugging from true camera-based experiments.
-- Study CommonRoad scenario representation and FRENETIX planner, without assuming that scenarios transfer losslessly between simulators.
-- Gate: repeatable runs, controlled ego vehicle executing our trajectory, recorded observations and outcomes.
+| Substep | Status / next gate |
+| --- | --- |
+| D.1 Shadow planning | Demonstrated: planner runs without actuation |
+| D.2 Route corridor + stopping | Demonstrated on scripted route; response compensation improved a stop event |
+| D.3A Steering authority arbitration | Demonstrated: opt-in mode 2 |
+| D.3B Hard steering rate + logging | Demonstrated: 0.4 rad/s constraint and physical wheel metrics |
+| D.3C Soft steering smoothness cost | **Locally complete:** 195 passing tests and CARLA run |
+| D.4A Longitudinal arbitration | **Next:** no planner braking authority until explicit stop guard and tests |
+| D.4B Actuator-response evaluation | Future: compare commanded and measured acceleration, stop accuracy, stable fallback |
+| D.5 More complex scenarios | Future: curves, dynamic obstacles, yields/intersections, repeatable benchmarks |
 
-## P2.4 — VLM-guided reasoning
+## P2.4 — VLM-guided behavior proposals (not implemented)
 
-- Multimodal transformer fundamentals: image tokens, prompts, grounding, uncertainty, structured output.
-- Compact pretrained VLMs, quantization and offline-frame experiments appropriate to 8 GB VRAM.
-- Design `BehaviorProposal` with a maneuver class, bounded target speed, timestamps and schema checks; reject malformed or stale responses.
-- VLM recommends behavior; deterministic C++ planner and independent safety layer decide executable motion.
-- Gate: reproducible VLM proposal → validation → planner integration, failures handled, latency measured.
+Learn multimodal transformers and prompting, integrate a pretrained VLM with camera frames, produce bounded/typed maneuvers with validity timestamps, and pass validated proposals to C++ planning and safety layers. The VLM advises maneuvers; it cannot override hard safety constraints. Separate camera-only conditions from oracle simulator state.
 
-## P2.5 — Learning-based trajectory generation
+## P2.5 — Learned trajectory generation (future)
 
-- Imitation-learning dataset design, expert trajectories, coordinate alignment, sequence horizons.
-- Waypoint/action prediction, losses (including ADE/FDE where valid), held-out splits and generalization.
-- Compare high-level VLM guidance with a lightweight learned waypoint predictor; study VLA-style action generation as a research extension.
-- Gate: a reproducible trained or pretrained predictor with appropriate independent evaluation; do not promise large-scale VLA training on 8 GB VRAM.
+Imitation learning and waypoint/action sequence prediction, appropriate data splits, waypoint ADE/FDE only where valid. Compare against classical planner without promising large-model training on an 8 GB GPU.
 
-## P2.6 — Scientific benchmarking and ablations
+## P2.6 — Reproducible experiments (future)
 
-- Collision, off-road, route completion, constraint violations, comfort, jerk, safety fallbacks.
-- Planner + inference latency (P50/P95), distribution across repeated seeds/scenarios.
-- ADE/FDE only for tasks that have paired reference trajectories.
-- Fair baseline comparison under matched observations, maps, constraints, budgets and scenario seeds.
-- Gate: scripts, manifests, logs and tables reproducible from frozen configs; honest uncertainty and failure-case analysis.
+Matched scenarios and seeds, collision/off-road/route completion rates, cross-track RMSE, stop error, steering/acceleration/jerk, controller switches, feasibility, fallback frequency, measured planning/inference latency, P50/P95 and reproducible logs.
 
-## P2.7 — Portfolio and TUM-style interview preparation
+## P2.7 — Portfolio and technical interview preparation (future)
 
-- 3D CARLA demo with RGB camera, planned trajectory overlay, behavior proposal and validation explanation.
-- Architecture diagrams, trade-off documents, reproducible setup, performance profiling.
-- Explain bicycle model, Cartesian/Frenet coordinates, safety layer, VLM latency, planner scoring, controller behavior, open-loop vs closed-loop, and experimental methodology.
-- Gate: demo + clean-clone instructions + technically defensible evaluation and walkthrough.
+Readable project story and architecture, benchmark evidence, bounded claims, recorded demonstration, interview questions on frames/dynamics/control/optimization/safety, and a reproducible public-facing artifact if the developer chooses.
 
-## Cross-cutting rules
+## Evidence rules
 
-Never fabricate pass counts, speedups, job relevance, safety guarantees, model accuracy or experimental findings. Keep original code repository untouched absent explicit permission. Reuse selected components only after their actual interfaces/tests and dependencies are inspected. Work within RTX 3070 Ti (8 GB), WSL2 Ubuntu 24.04, Windows CARLA server, C++20 and Python/PyTorch.
+195 CTest results and CARLA metrics are developer-provided **local** evidence. Tests are intentionally excluded from the private GitHub repo. Do not represent locally implemented features as pushed until inspected, or one CARLA run as generalized safe autonomous driving.

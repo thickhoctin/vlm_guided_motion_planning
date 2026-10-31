@@ -1,35 +1,42 @@
-# CARLA 3D Simulator — Planned Setup and Acceptance
+# CARLA 0.9.16 — Working Setup and Remaining Acceptance Checks
 
-**Status: Not installed or verified in this project.** No CARLA simulation results exist yet. This is an installation plan, not proof of working integration.
+Updated: **2026-10-31**. **CARLA server/client connection and closed-loop C++ control have been demonstrated.** This file originally described a not-yet-installed simulator; installation is no longer pending.
 
-## Chosen starting stack
+## Environment (developer-reported)
 
-- Windows host: CARLA **0.9.16** packaged Unreal Engine 4 simulator (chosen to be more realistic for 8 GB VRAM than UE5-line builds).
-- WSL2 Ubuntu 24.04: Python 3.11 CARLA client in a **separate** environment, C++20/CMake compiler toolchain.
-- GPU: NVIDIA RTX 3070 Ti (8 GB); monitor GPU memory, GPU contention, and frame latency.
-- Preserve the original material-aware project and its Conda environment.
+- Packaged Windows **CARLA 0.9.16** server (Unreal Engine 4), typically launched at low graphics quality; simulator executable path provided to WSL through `CARLA_EXE`.
+- WSL2 Ubuntu 24.04, Conda `carla-vlm`, Python CARLA client, C++20/CMake project at `~/cpp_projects/vlm_guided_motion_planning`.
+- NVIDIA RTX 3070 Ti (8 GB). Prior low-quality settings reduced GPU memory pressure; do not assert universal performance.
+- CARLA `Town01_Opt`, Tesla Model 3, synchronous ticks at `dt=0.05s`, map-derived ~14-waypoint route; CARLA spectator follows vehicle.
+- Python driver: `scripts/drive_carla_cpp.py`, C++ shared bridge `build/libvlm_carla_bridge.so`.
 
-## Planned step-by-step acceptance
+## Commands
 
-1. Verify Windows GPU driver, free disk, available RAM and exact packaged CARLA version. Prefer official CARLA release/build documentation for the chosen version.
-2. Install/extract the packaged simulator on Windows; boot with reduced graphics settings and a known map/town.
-3. In WSL2 create a project-specific Python environment; install a CARLA Python client version compatible with the packaged server and Python ABI. Verify with `python -c "import carla; print(carla.__file__)"`.
-4. Check Windows ↔ WSL networking and server RPC/streaming ports (default CARLA RPC 2000, streaming commonly 2001). In NAT WSL2 networking, the Windows host may need an explicit IP; do not assume `localhost` works in every configuration.
-5. Connect client, inspect server/client versions, load one town, spawn one ego vehicle and perform a controlled synchronous tick. Keep one tick authority.
-6. Attach a low-resolution front RGB camera (start at 640×360 or similar), retrieve one image and verify timestamp and image format; save only small test artifacts.
-7. Drive one simple route with the simulator-provided reference behavior/controller, then substitute our own C++ planner/controller later. Do not claim planner integration at this step.
-8. Log environment versions, server launch flags, client connection parameters, frames-per-second and memory observations before changing performance settings.
+Set `CARLA_EXE` once in your WSL shell profile (`~/.bashrc`), using the exact path to `CarlaUE4.exe` on the mounted Windows drive; do not hard-code a presumed location. The script can also connect to an already running server via `CARLA_HOST`.
 
-## Risk controls
+```bash
+cd ~/cpp_projects/vlm_guided_motion_planning
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+python -u scripts/drive_carla_cpp.py 2>&1 | tee outputs/carla/latest.log
+```
 
-- Rendering and VLM inference on the same 8 GB GPU can cause OOM/latency contention. Start by running the VLM on **recorded** CARLA frames.
-- CARLA no-rendering mode is unsuitable for RGB camera experiments.
-- FPS in simulation is not the same as hard real-time planning latency.
-- Do not feed simulator future/privileged object states into a camera-only VLM benchmark; oracle-perception runs must be labeled.
-- Avoid simulator upgrades and SUMO integration during first core-planner lessons.
+The full CTest command requires the locally retained `tests/*` files; a clean GitHub clone must use `-DBUILD_TESTING=OFF` to configure production code.
 
-## Success gate
+## Acceptance status
 
-A reproducible checklist with version info, a startup command, a successful client/server handshake, one synced ego state and one timestamped camera frame. Only then mark CARLA setup passed.
+- [x] CARLA Windows packaged server launches and Linux client connects, or attaches to existing server.
+- [x] Synchronous world stepping and Tesla spawn/controller integration demonstrated.
+- [x] Python-to-C++ shared bridge drives a map-derived waypoint route with logged CTE and stopping profile.
+- [x] Control modes 0 (baseline), 1 (shadow), 2 (guarded planner steering) demonstrated by local developer logs.
+- [x] Rate-limit and steering-smoothness experiments performed on the initial short route.
+- [ ] Document exact CARLA wheel/client package hashes and full environment manifest in a reproducible run.
+- [ ] Verify timestamped front RGB camera capture **for this repository**; prior visual spectator camera is not a verified perception feed.
+- [ ] Record actual acceleration/wheel feedback at every tick, settling time and accurate final stopping pose.
+- [ ] Add curved-road, obstacle, junction, vehicle-actor and sensor-frame experiments.
+- [ ] Measure planning step wall-time and runtime stability.
 
-Useful project links: CARLA docs `https://carla.readthedocs.io/`; CARLA GitHub `https://github.com/carla-simulator/carla`. Verify exact binary and wheel compatibility on installation day.
+## Known limitations
+
+The spectator is a visualization camera, not a VLM-ready input. CARLA's vehicle dynamics differ from the simplified bicycle model. The current planner receives an empty obstacle set and cannot claim real-time object detection or collision avoidance. Independent VLM reasoning and controlled longitudinal actuation are future work.
