@@ -1,45 +1,52 @@
-# Research Evaluation Protocol (Planned)
+# Research Evaluation — Early Evidence and Future Protocol
 
-## Research question
+Updated: **2026-10-31**. The current system is a **sampled classical C++ planner**, not a VLM reasoning system. Early CARLA drive traces exist; no scientific multi-scenario study or VLM benchmark has yet been completed.
 
-Under identical observed scenarios, can VLM guidance improve planning decisions (especially interaction and ambiguity handling) over classical rules without compromising deterministic feasibility or practical inference cost?
+## Research questions
 
-## Planned methods
+1. Does constrained candidate planning improve CARLA closed-loop behavior compared with Pure Pursuit + classical speed control?
+2. Do hard steering-rate limits and soft steering-change costs improve stability without degrading tracking and stopping?
+3. **Future:** does validated VLM guidance improve semantic maneuver choices compared with equally informed non-ML baselines?
 
-| ID | Method | What it isolates |
-| --- | --- | --- |
-| B0 | Simple lane-keeping and rule-based braking | Basic control baseline |
-| B1 | Our C++ classical candidate planner + safety filter | Planner quality without learned guidance |
-| B2 | Same C++ planner + validated high-level VLM maneuver proposal | Incremental value of VLM guidance |
-| B3 | Lightweight learned waypoint/action predictor + safety filter (later) | Direct trajectory-prediction alternative |
+## Available modes and baselines
 
-Use the same dynamics, collision checking, constraints, controller, planning budget, and permitted observations for B1 versus B2 wherever possible. If a baseline receives additional scene information, disclose that fact and compare in a separate stratum.
+| Mode | Description |
+| --- | --- |
+| B0 / control mode 0 | Pure Pursuit lateral + classical longitudinal controller |
+| B1-shadow / control mode 1 | B0 actuates while C++ planner logs choices, no planner authority |
+| B1-steer / control mode 2 | Candidate planner can command steering after guarded arbitration, classical speed/stop retained |
+| B1-full | Planned: guarded longitudinal planner authority, **not implemented** |
+| B2 | Planned: B1 + validated VLM-generated high-level maneuver proposal, **not implemented** |
+| B3 | Planned: learned waypoint/action predictor + feasibility checking |
 
-## Metrics and definitions
+## Measured early CARLA runs (each one scenario)
 
-- **Collision rate**: fraction of scenarios with ≥1 recorded ego collision; define collision threshold/sensor source.
-- **Off-road rate**: fraction of scenarios violating the defined drivable-road envelope.
-- **Route completion**: normalized route progress or success under a fixed termination rule.
-- **Dynamic feasibility**: fraction of proposed trajectory states/sequences satisfying model/limit contracts.
-- **Comfort**: longitudinal/lateral acceleration, jerk and thresholds at a fixed sample rate.
-- **Safety fallback frequency**: fallbacks divided by planning requests or scenarios, explicitly state denominator.
-- **Latency**: separate VLM inference, schema validation, C++ planning, safety and control; report P50/P95 and sample sizes.
-- **ADE/FDE**: only for aligned prediction/reference trajectories and a clearly specified horizon and coordinate frame.
+| Metric | Mode 0 + rate limit | Mode 2 + rate limit | Mode 2 + rate + smoothness cost |
+| --- | ---: | ---: | ---: |
+| CTE RMSE (m) | 0.141 | 0.141 | **0.137** |
+| Max abs CTE (m) | 0.263 | 0.263 | 0.263 |
+| Maximum commanded steering step (rad) | 0.02289 | 0.02169 | **0.01267** |
+| RMS commanded steering step (rad) | 0.00360 | 0.00401 | **0.00251** |
+| Maximum physical wheel step (rad) | 0.01990 | 0.01989 | **0.01267** |
+| Max command/feedback deviation (rad) | 0.02000 | 0.02000 | 0.01000 |
+| Recorded stop error relative to 5-m buffer (m) | −0.43 | +0.03 | −0.30 |
+| Controlled stop reported | Yes | Yes | Yes |
+| Planner-assisted steering requests | 0/237 | 179/227 | 180/232 |
+| Controller-source switches | 0 | 1 | 1 |
 
-## Experiment design
+One comparison yields approximately **37% lower RMS steering command change** for smoothness-aware mode 2 versus earlier mode 2. It is *not* proof of robust improvement; initial acceleration transients, discrete candidate selection and simulator variation may affect results.
 
-1. Freeze scenario set, sampling seeds, ego initial state, sensors, maps, weather, goals and version manifests.
-2. Separate development, validation and held-out test scenarios where learned components are trained.
-3. Compare oracle-perception and camera-based observation protocols separately; do not leak hidden simulator state.
-4. Evaluate **open-loop** trajectories and **closed-loop** outcomes separately.
-5. Repeat stochastic VLM runs and report variation/uncertainty; capture malformed/uncertain/stale outputs.
-6. Run ablations on VLM present/absent, prompt format, image resolution, update frequency and fallback behavior.
-7. Preserve failure cases with reproducible replays and root-cause hypotheses.
+The stop event is reported at a speed threshold up to **0.15 m/s**, so report it as *near-stop* until post-settle final pose is measured.
 
-## Safety scope
+## Required upcoming diagnostics
 
-The safety filter is a deterministic software guard subject to imperfect state estimates, vehicle model mismatch, finite planning horizon and uncertain actors. A passing simulation experiment does not certify real-road safety.
+- Sample ego forward speed before/after each CARLA physics step; compute `a_measured ≈ (v_next−v_prev)/dt`. This is measured acceleration, not command acceleration; check finite values and interpretation around zero speed.
+- Log baseline speed target, planner target/control, selected control source, rejection reason and braking fallback; distinguish a zero-speed setpoint from a positive planner acceleration candidate.
+- Verify Ackermann `speed` setpoint and `acceleration` semantics for CARLA 0.9.16 before enabling planner-driven longitudinal commands.
+- Measure actuator lag, near-stop deceleration spikes and stable final pose at zero speed.
+- Repeat identical route/scenario configurations with controlled initialization and seeds. Compare failures, not only averages.
+- Future: P50/P95 C++ planning latency, obstacle constraint violations, off-road rate, route completion, collisions, comfort/jerk and confidence intervals.
 
-## Current evidence
+## Experimental rigor and safety scope
 
-**No experiment has been conducted in this new project.** No collision rate, throughput, inference latency, benchmark outcome or VLM accuracy is reported.
+Use the same route geometry, vehicle model, driving speed, sampling cadence, stopping profile, weather, seeds and spawn location when comparing controllers. Keep raw logs and commit/config hashes. For a later VLM: compare oracle CARLA observations separately from camera-only inputs; evaluate schema failures, staleness and fallback. Simulator tests cannot certify real-world collision avoidance or safe deployment.

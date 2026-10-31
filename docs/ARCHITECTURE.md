@@ -1,79 +1,79 @@
-# Target Architecture (Design, Not Implemented)
+# Architecture — Implemented Classical Planner and Planned VLM Layer
 
-## Research problem
+Updated: **2026-10-31**. This is a **C++20 classical motion-planning research prototype** running against CARLA 0.9.16. The VLM-guided behavior layer is not implemented yet.
 
-Can a pretrained VLM improve driving behavior decisions in ambiguous scenarios while a separately tested, deterministic C++20 planner enforces feasibility and safety constraints? The proposed research demonstration uses CARLA 3D simulation, with CommonRoad/FRENETIX as optional independent planning benchmarks.
-
-## Planned data flow
+## Current working CARLA architecture
 
 ```text
-CARLA world + permitted ego state + RGB sensors
-  -> scene observation / perception adapter (timestamps and frames)
-  -> validated scene snapshot
-       |                                  |
-       +-> Python VLM -> BehaviorProposal |
-       |                                  v
-       +---------------------------> C++ trajectory generator
-                                        |
-                                   candidate trajectories
-                                        |
-                               deterministic safety checker
-                                  /                 \
-                              accepted          none feasible
-                                  |                  |
-                           trajectory choice     safe fallback
-                                  \                 /
-                                tracking controller
-                                        |
-                                  CARLA vehicle actuation
-                                        |
-                              simulation logs and evaluation
+CARLA simulator state + map-derived 14-waypoint route
+                       |
+                Python ctypes bridge
+                       |
+            C++ CARLA adapter (frame conversion)
+                       |
+              BicycleState / reference path
+                       |
+        +--------------+--------------------+
+        |                                   |
+  Pure Pursuit lateral                  C++ sampled planner
+  + classical speed/stop              3 steering × 3 accel
+        |                              10 × 0.05-s prediction
+        |                                   |
+        |                            bicycle dynamics
+        |                                   |
+        |                          feasibility / corridor
+        |                                   |
+        |                          weighted score + smoothness
+        |                                   |
+        +---------------+-------------------+
+                        |
+                  Control arbiter
+   0: baseline | 1: shadow | 2: guarded planner steering
+                        |
+          CARLA Ackermann speed / acceleration / steer
+                        |
+                    CARLA Tesla
 ```
 
-The VLM has **no unrestricted control authority**. It proposes maneuvers (e.g., yield, keep lane, stop, change lane when permitted); C++ validates the schema, age, constraints, and trajectory choices. A safe fallback is conditional on the physical scenario and uncertainty; it is not a guarantee of collision-free driving.
+- **Mode 0:** Pure Pursuit steers and a classical longitudinal controller follows a speed/stopping profile.
+- **Mode 1:** planner proposes trajectories and logs them; baseline controller alone actuates.
+- **Mode 2:** feasibility-gated planner steering may replace baseline steering when far from a stop and within deviation/steering-change gates; **speed and acceleration still come from the baseline controller**.
+- Future **longitudinal planner assistance** will require separate authority and stopping guards. Not yet integrated.
+- The 0.75-m corridor bound checks predicted **vehicle centerpoints** against the reference polyline; it is not a full drivable-area footprint check.
 
-## Proposed independent core modules
+## Implemented source boundaries
 
-| Module | Responsibility | Dependencies |
-| --- | --- | --- |
-| `common` | Units, timestamps, validation and basic geometry contracts | Standard library |
-| `dynamics` | Kinematic bicycle state/integration and limits | `common` |
-| `planning` | Time-indexed trajectories, sampling, scoring | `common`, `dynamics` |
-| `safety` | Obstacles, road-boundary and dynamics rejection, fallback | `common`, `planning` |
-| `control` | Steering/throttle/brake trajectory tracking | `dynamics`, `planning` |
-| `adapters/carla` | Simulator inputs and actuation, frame conversion | CARLA API; calls core |
-| `python/vlm` | Pretrained model, structured VLM output, optional IPC | Python/PyTorch |
-| `benchmarks` | Scenario runners, metrics and log analysis | Adapters and config |
+- `dynamics/bicycle_model.h` and `src/bicycle_model.cpp`: bicycle dynamics / model limits.
+- `planning/{control_sampling,candidate_trajectories,trajectory_scoring,planner}`: control grid, prediction, scoring and selection.
+- `safety/collision_check`: point-path corridor and circle collision utilities.
+- `control/{pure_pursuit,trajectory_tracking}`: lookahead, lateral steering, metrics, classical speed controller / stop profile.
+- `adapters/carla/{carla_adapter,carla_bridge}`: conversion from CARLA conventions, C ABI and Ackermann mapping.
+- `scripts/drive_carla_cpp.py`: Python CARLA client, route, observation loop, actuator calls and diagnostics.
+- Latest **local** scoring exercise introduces `steering_change_weight` and `steering_reference_rad`. Confirm those changes are in GitHub main before considering them remotely implemented.
 
-The C++ core must be buildable and testable **without CARLA, OpenCV, Python, CUDA, or PyTorch**. Optional perception modules and ONNX integrations are consumers or adapters, not mandatory dependencies of the planner.
+## Future VLM-guided architecture (not implemented)
 
-## First proposed contracts (names not yet implemented)
+```text
+camera images + permitted sensed state
+   -> vision/scene interpretation
+   -> pretrained VLM (Python)
+   -> validated BehaviorProposal (keep lane / yield / stop / turn)
+   -> classical C++ candidate planning
+   -> independent constraints + feasibility guard
+   -> control + CARLA
+```
 
-- `SceneObservation`: timestamp, frame ID, ego pose and twist, lane/road context, tracked dynamic actors, confidence/unknown fields.
-- `BehaviorProposal`: maneuver enum, target speed or interval, validity timestamp/TTL, justification metadata for debugging (not control authority).
-- `TrajectoryState`: time relative to plan epoch, position, heading, signed longitudinal velocity if supported, acceleration and steering.
-- `Trajectory`: ordered time-indexed states and provenance.
-- `SafetyReport`: feasibility result and explicit reason codes.
-- `PlannerResult`: selected safe trajectory or fallback status with latency.
+The VLM proposes **what maneuver**, while the deterministic planner validates **how to execute**. Never allow semantic guidance to bypass safety checks. `BehaviorProposal`, live image processing, sensor-fusion and model calls are proposed contracts, not currently executed features.
 
-## Coordinate and time conventions (to be finalized and tested)
+## Frames, units and limitations
 
-- Internal SI: meters, seconds, m/s, m/s², radians.
-- Prefer a documented **right-handed planner frame** for geometry/math; define the world/ego/road frames explicitly.
-- CARLA uses a different handedness convention; implement and unit-test conversions at the adapter boundary.
-- Do not silently mix camera optical coordinates, ego vehicle coordinates, world coordinates, or Frenet (`s,d`) coordinates.
-- Include timestamps and sensor freshness; reject stale VLM proposals.
-- Keep simulator ground truth for evaluation separate from camera-only experimental inputs. Oracle-state debugging is a distinct baseline, not a camera-only result.
+- Internal units: meters, seconds, m/s, m/s², radians.
+- CARLA uses right-positive steering/yaw convention; adapter converts to the project's left-positive/right-handed planner convention (flip y/yaw/steering sign as required).
+- Current short route comes from CARLA map waypoints; it is **not** a perception- or VLM-generated route.
+- Bicycle model is an approximation; latency and actuator dynamics are not yet calibrated.
+- Circle-obstacle logic exists but CARLA currently passes an **empty obstacle list** to the planner. No dynamic collision avoidance or physical vehicle safety certification.
+- CARLA ground truth is allowed for prototype controls, but future camera-only/VLM experiments must separate privileged simulator state from permitted inputs.
 
-## Reuse from the prior repository
+## Reuse policy
 
-Potential future reusable interfaces: `Vec3f`, `Mat3f`, `RigidTransform`, `backProject`, `transformPoint`, RGB preprocessing and the tested ONNX workflow. Audit each latest local implementation before copying it; never duplicate type/function names, never import the whole original `scene_core` dependency graph blindly, and never modify the original repository without explicit permission.
-
-## Design validation milestones
-
-1. Pure C++ unit conversion and coordinate conversion tests.
-2. Bicycle-model determinism and integration tests.
-3. Candidate trajectory and safety constraints with analytic scenarios.
-4. Closed-loop CARLA control with oracle observations.
-5. VLM advisories on recorded frames, then live controlled experiments.
-6. Matched baselines and reproducible benchmark reports.
+Reuse existing `vlm_planning` types/functions rather than introduce duplicate definitions. Original `material_aware_embodied_ai` is a separate project; selectively audit any reused transforms/vision modules.

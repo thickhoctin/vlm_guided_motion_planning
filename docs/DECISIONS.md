@@ -1,43 +1,55 @@
 # Architecture Decision Log
 
-Decisions made or proposed as of 2026-10-26. This is a living record: capture alternatives and tradeoffs rather than silently changing architecture.
+Updated: **2026-10-31**. Decisions reflect an evolving research prototype; record trade-offs and distinguish implemented systems from planned ones.
 
-## ADR-001 — Separate new repository
+## ADR-001 — Separate project (accepted)
 
-**Accepted.** Project is `thickhoctin/vlm_guided_motion_planning`, separate from `thickhoctin/material_aware_embodied_ai`. Original source is read-only for this project unless explicit approval for changes is given. Reuse selected tested modules, not a wholesale copy of the perception pipeline.
+`thickhoctin/vlm_guided_motion_planning` remains separate from `material_aware_embodied_ai`. Audit reusable modules; do not duplicate definitions or modify the original repo without permission.
 
-## ADR-002 — 3D simulation with CARLA
+## ADR-002 — CARLA 0.9.16 Windows + WSL2 (accepted, now demonstrated)
 
-**Accepted as target; installation pending.** Prioritize CARLA 0.9.16 packaged Windows server with WSL2 Linux client for visual 3D demonstrations on RTX 3070 Ti 8 GB. Tradeoff: increased simulator integration effort and GPU contention. CommonRoad is a complementary scenario/benchmark tool; FRENETIX is a relevant TUM AVS planning baseline; SUMO is optional later for richer traffic.
+Use the Windows packaged UE4 simulator and WSL2 Python/C++ bridge. Low rendering quality is preferred for 8 GB GPU. Town01_Opt, Tesla Model 3 and synchronous 0.05-s stepping work locally; full sensor/latency benchmarks remain future work. CommonRoad/FRENETIX/SUMO are optional later tools.
 
-## ADR-003 — C++ owns physical motion and safety
+## ADR-003 — Classical C++ core controls physical constraints (accepted)
 
-**Accepted as design.** Keep dynamics, trajectory generation, feasibility checking, fallback and controller in modular C++20 libraries; Python/PyTorch VLM proposes high-level maneuvers. Never let VLM directly override deterministic control/safety checks.
+Kinematic bicycle dynamics, sampling, scoring, feasibility, and control live in independent C++20 components. Future VLM proposals advise maneuvers only; they cannot override independent physical constraints. Do not mistake a scoring function for learned decision intelligence.
 
-## ADR-004 — Keep independent C++ core
+## ADR-004 — CARLA and ML adapters stay outside core (accepted)
 
-**Accepted as design.** C++ planner should compile and be unit-tested without simulator, ONNX Runtime or Python dependencies. Make adapters depend inward on `vlm_planning_core`.
+Core builds without CARLA/PyTorch/ONNX. CARLA adapter owns coordinate conversion and C ABI. Python simulator script provides observations and actuator calls.
 
-## ADR-005 — Consistent naming
+## ADR-005 — Naming consistency (accepted)
 
-**Accepted.** Use `vlm_guided_motion_planning` as repo/project and `vlm_planning` for C++ namespaces/headers/targets. Do not use confusing `vmp`/`vpm` variants.
+Use `vlm_guided_motion_planning` for repository, `vlm_planning` for C++ namespace/header/targets.
 
-## ADR-006 — Named-test runner
+## ADR-006 — CTest registry and developer-local tests (accepted)
 
-**Accepted; local pass reported.** Model testing on the previous `scene_core_tests.cpp` pattern: `vlm_planning_tests`, CTest registry, milestone `p2x_test_functions.inc`, helper `check()`. Test source stays **local-only** by explicit developer preference; GitHub CI cannot run the local named tests without that source.
+Named `TestCase` runner, milestone `.inc` files, CTest entries; developer requests `tests/*` remain local-only. This limits remote CI reproducibility. Latest developer output reports **195/195 passing tests locally**; do not call it remote CI.
 
-## ADR-007 — No duplicate code
+## ADR-007 — Reuse before adding files/types (accepted)
 
-**Accepted.** Inspect existing file/function/type signatures before proposing new ones. `kmhToMps` should have only one authoritative implementation, with tests; prefer existing header-only `constexpr` form for simple arithmetic unless the developer selects another coherent design.
+Inspect existing headers, source functions and CMake before suggesting duplicate types/files. Prefer minimal changes to tested modules.
 
-## ADR-008 — Research evidence first
+## ADR-008 — Experiment before claims (accepted)
 
-**Accepted.** Build classical baselines before VLM; evaluate matched scenarios, keep ground truth separate from permitted inputs, report actual measurements and uncertainty, never fabricate progress or benchmarks.
+Quantify CTE, stopping, steering variation, fallback and failures. Single CARLA traces are preliminary evidence, not generalized autonomous-driving validation.
 
-## ADR-009 — Docs as session handoff
+## ADR-009 — Documentation cadence (updated)
 
-**Accepted.** Keep `docs/PROGRESS.md`, `docs/PROJECT_STATE.md` and `docs/SESSION_HANDOFF.md` current after every confirmed milestone. Changes to roadmap require recording rationale.
+Documentation is updated on explicit developer request or agreed milestones, rather than changed automatically every lesson. Keep `PROGRESS.md`, `PROJECT_STATE.md` and `SESSION_HANDOFF.md` consistent when doing so.
 
-## ADR-010 — Local-only C++ tests
+## ADR-010 — Keep tests off production GitHub (accepted)
 
-**Accepted by explicit developer request, 2026-10-26.** Do not upload `tests/` to the production GitHub repository. Continue local testing on WSL2; clean production checkouts must use `-DBUILD_TESTING=OFF` until the build design is refined. Tradeoff: independent developers and CI cannot reproduce local unit test evidence directly from GitHub. Do not misrepresent a local pass as remote CI verification.
+User instruction: do not commit local `tests/` folder. Clean-clone production builds use `-DBUILD_TESTING=OFF` until policy changes. Preserve raw logs locally.
+
+## ADR-011 — Separate controller authority modes (accepted and demonstrated)
+
+Mode 0: Pure Pursuit baseline; mode 1: parallel shadow planner without actuation; mode 2: guarded planner steering only. Baseline longitudinal controller continues to govern speed and braking. This enables comparative experiments and a fallback.
+
+## ADR-012 — Hard steering-rate + soft steering-change scoring (accepted, locally demonstrated)
+
+Hard rate limiting uses observed steering and a bound in rad/s. Soft cost penalizes candidate steering changes relative to measured steering; default zero preserves earlier scoring behavior. Developer's latest CARLA run at smoothness weight 20.0 achieved RMS steering command step 0.00251 rad versus 0.00401 rad without penalty. These are one-off measurements, not proof of general superiority; newest scoring code must still be checked in remote main.
+
+## ADR-013 — Longitudinal authority gated, never direct by default (planned)
+
+P2.3D.4A will design a separate opt-in control mode. Enforce stopping-speed envelope and independent guards, validate CARLA Ackermann speed setpoint/acceleration mapping and physical response, and preserve baseline fallback. Planner-selected positive acceleration at zero requested speed must not be actuated.
