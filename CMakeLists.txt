@@ -263,6 +263,21 @@ if(BUILD_TESTING)
         PlannerCorridorAllRejected
         PlannerCorridorInvalidSetup
         BridgeShadowCorridorRejectsOffRoute
+        
+        # P2.3D.2C - Stopping Response Compensation
+        StopResponseDelayZero
+        StopResponseDelayAddsDistance
+        StopResponseDelayInvalid
+        BridgeStopResponseEarlierBraking
+        BridgeStopResponseInvalid
+         # P2.3D.3A - Planner-Assisted Steering
+        BridgePlannerModeShadowUnchanged
+        BridgePlannerModeSteeringApplied
+        BridgePlannerModeNearStopFallback
+        BridgePlannerModeOffRouteFallback
+        BridgePlannerModeInvalid
+        BridgePlannerModeDeterministic
+
     )
     
     
