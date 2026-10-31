@@ -20,6 +20,10 @@ APPROACH_DECEL_MPS2 = 0.7
 STOPPED_SPEED_MPS = 0.15
 PLAYBACK_SPEED = 1.0
 STOP_DISPLAY_SECONDS = 8.0
+STOP_RESPONE_TIME_S = 0.6
+STOP_ERROR_TOLERANCE_M = 0.5
+PLANNER_MODE = 2 # 0: baseline 1:shadow 2:planner steering
+STEERING_RATE_RADPS = 0.4
 
 class Observation(ct.Structure):
     _fields_ = [
@@ -55,6 +59,7 @@ class Config(ct.Structure):
         ("stop_buffer_m", ct.c_double),
         ("approach_deceleration_mps2", ct.c_double),
         ("planner_shadow_enabled", ct.c_int),
+        ("stop_respone_time_s", ct.c_double)
     ]
 
 
@@ -70,6 +75,7 @@ class Command(ct.Structure):
         ("planner_selected_index", ct.c_int),
         ("planner_steer_rad_right", ct.c_double),
         ("planner_acceleration_mps2", ct.c_double),
+        ("planner_control_applied", ct.c_int),
     ]
 
 
@@ -271,13 +277,14 @@ def main():
             3.0,   # Acceleration limit
             6.0,   # Braking limit
             30.0,  # Speed limit
-            0.0,   # Disable steering-rate limit initially
+            STEERING_RATE_RADPS,   # Disable steering-rate limit initially
             4.0,   # Lookahead distance
             1.0,   # Speed gain
             DT,
             STOP_BUFFER_M,
             APPROACH_DECEL_MPS2,
-            1
+            PLANNER_MODE, # Enable shadow planner
+            STOP_RESPONE_TIME_S
         )
 
         initial_location = vehicle.get_location()
@@ -296,6 +303,10 @@ def main():
         # Tracking evaluation
         cross_track_errors = []
         stop_success = False
+
+        # Observe the planner
+        planner_applied_steps = 0
+        controller_steps = 0
 
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
@@ -366,6 +377,28 @@ def main():
                 )
                 break
             
+            # P2.3D.3A - Monitor steering authority.
+            controller_steps += 1
+
+            if command.planner_control_applied == 1:
+                planner_applied_steps += 1
+
+            if step % 10 == 0:
+                source = (
+                    "PLANNER"
+                    if command.planner_control_applied == 1
+                    else "PURE_PURSUIT"
+                )
+
+                print(
+                    f"[ARBITER] step={step:03d} "
+                    f"source={source} "
+                    f"applied_steer="
+                    f"{command.steer_rad_right:+.4f} "
+                    f"planner_steer="
+                    f"{command.planner_steer_rad_right:+.4f}"
+                )
+
             # P2.3D.1 - Log shadow-planner decisions.
             # This does not change the vehicle control.
 
@@ -378,6 +411,12 @@ def main():
                         f"accel={command.planner_acceleration_mps2:+.3f} "
                         f"| controller_steer="
                         f"{command.steer_rad_right:+.3f}"
+                    )
+                    print(
+                        f"[STOP PROFILE] step={step:03d} "
+                        f"actual={forward_speed:.2f}m/s "
+                        f"target={command.speed_mps:.2f}m/s "
+                        f"remaining={command.remaining_distance_m:.2f}m"
                     )
 
                 elif command.planner_shadow_status == 2:
@@ -464,6 +503,22 @@ def main():
                     f"speed={actual_speed:.3f}m/s "
                     f"remaining={command.remaining_distance_m:.2f}m"
                 )
+                                
+                stop_error_m = (
+                    command.remaining_distance_m - STOP_BUFFER_M
+                )
+
+                within_tolerance = (
+                    abs(stop_error_m) <= STOP_ERROR_TOLERANCE_M
+                )
+
+                print(
+                    f"[STOP ACCURACY] "
+                    f"error={stop_error_m:+.2f}m "
+                    f"tolerance={STOP_ERROR_TOLERANCE_M:.2f}m "
+                    f"target_met={within_tolerance}"
+                )
+
                 break
 
         final_location = vehicle.get_location()
@@ -482,6 +537,11 @@ def main():
             print(f"[METRICS] Max |CTE|: {max_error:.3f} m")
 
         print(f"[METRICS] Controlled stop: {stop_success}")
+        print(
+            f"[METRICS] Planner steering applied: "
+            f"{planner_applied_steps}/{controller_steps} steps"
+        )
+
 
         # Existing code continues here.
         final_location = vehicle.get_location()
