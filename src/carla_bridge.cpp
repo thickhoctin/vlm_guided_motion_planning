@@ -222,7 +222,11 @@ if (config->planner_shadow_enabled >= 1) {
     // Shadow planning must never replace or invalidate
     // the existing proven controller command.
     try {
-        constexpr double steering_offset = 0.04;
+        constexpr double nomial_steering_offset = 0.04;
+        // When steering rate limit is enabled, use smaller steering variaations for more safety constrain
+        const double steering_offset = config->steering_rate_radps > 0.0 ?
+            std::min(nomial_steering_offset, 0.5* config->steering_rate_radps * config->dt_s) :
+            nomial_steering_offset;
         constexpr double acceleration_offset = 0.5;
         constexpr std::size_t horizon_steps = 10;
 

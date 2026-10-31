@@ -308,6 +308,19 @@ def main():
         planner_applied_steps = 0
         controller_steps = 0
 
+        # Steering stability metrics
+        previous_command_steer = None
+        previous_wheel_steer = None
+        previous_control_source = None
+
+        max_command_step_rad = 0.0
+        max_wheel_step_rad = 0.0
+        max_command_feedback_error_rad = 0.0
+
+        sum_command_step_squared = 0.0
+        command_step_count = 0
+        control_source_switches = 0
+
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -376,7 +389,38 @@ def main():
                     f"status={status}"
                 )
                 break
-            
+
+            # Compare new steering command with the actual wheel-angle observation
+            feedback_error = abs(command.steer_rad_right - steering_right)
+            max_command_feedback_error_rad = max(max_command_feedback_error_rad, feedback_error)
+
+            if previous_command_steer is not None:
+                delta_command = (command.steer_rad_right - previous_command_steer)
+                max_command_step_rad = max(max_command_step_rad, abs(delta_command))
+                sum_command_step_squared += (delta_command ** 2)
+                command_step_count += 1
+
+            # Measure physical wheel angle changes
+            if previous_wheel_steer is not None:
+                delta_wheel = steering_right - previous_wheel_steer
+                max_wheel_step_rad = max(max_wheel_step_rad, abs(delta_wheel))
+
+            source = "PLANNER" if command.planner_control_applied == 1 else "PURE_PURSUIT"
+            if previous_control_source is not None and source != previous_control_source:
+                control_source_switches += 1
+            previous_command_steer = (
+                command.steer_rad_right
+            )
+            previous_wheel_steer = steering_right
+            previous_control_source = source
+
+            if step % 10 == 0:
+                print(
+                    f"[STEERING] step={step:03d} "
+                    f"command={command.steer_rad_right:+.4f} "
+                    f"feedback={steering_right:+.4f} "
+                    f"error={feedback_error:.4f}rad"
+                )
             # P2.3D.3A - Monitor steering authority.
             controller_steps += 1
 
@@ -535,6 +579,41 @@ def main():
 
             print(f"[METRICS] CTE RMSE: {rmse:.3f} m")
             print(f"[METRICS] Max |CTE|: {max_error:.3f} m")
+        
+        rms_command_step_rad = math.sqrt(
+            sum_command_step_squared
+            / max(1, command_step_count)
+        )
+
+        print(
+            "[METRICS] Max command step: "
+            f"{max_command_step_rad:.5f} rad"
+        )
+
+        print(
+            "[METRICS] RMS command step: "
+            f"{rms_command_step_rad:.5f} rad"
+        )
+
+        print(
+            "[METRICS] Max physical wheel step: "
+            f"{max_wheel_step_rad:.5f} rad"
+        )
+
+        print(
+            "[METRICS] Max command-feedback difference: "
+            f"{max_command_feedback_error_rad:.5f} rad"
+        )
+
+        print(
+            "[METRICS] Controller-source switches: "
+            f"{control_source_switches}"
+        )
+
+        print(
+            "[METRICS] Configured per-tick rate bound: "
+            f"{STEERING_RATE_RADPS * DT:.5f} rad"
+        )
 
         print(f"[METRICS] Controlled stop: {stop_success}")
         print(
