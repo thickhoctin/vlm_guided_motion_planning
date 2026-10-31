@@ -478,4 +478,42 @@ double computeStopApproachSpeedLimit(
     return std::min(cruise_speed_mps, speed_from_distance); 
 }
 
+double computeStopBufferWithResponseDelay(
+    double stop_buffer_m,
+    double current_speed_mps,
+    double response_time_s
+) {
+    // TODO 1:
+    // Validate that all three parameters are finite
+    // and non-negative.
+    // Throw std::invalid_argument otherwise.
+    if(!std::isfinite(stop_buffer_m) || stop_buffer_m < 0.0 ||
+    !std::isfinite(current_speed_mps) || current_speed_mps < 0.0 ||
+    !std::isfinite(response_time_s) || response_time_s < 0.0)
+    {
+        throw std::invalid_argument("Invalid agument");
+    }
+    // TODO 2:
+    // Calculate the additional distance traveled
+    // during the assumed response delay:
+    //
+    // response_distance =
+    //     current_speed_mps * response_time_s
+    const double response_distance = current_speed_mps * response_time_s;
+    // TODO 3:
+    // Calculate:
+    //
+    // compensated_buffer =
+    //     stop_buffer_m + response_distance
+    const double compensated_buffer = stop_buffer_m + response_distance;
+    // TODO 4:
+    // Reject a nonfinite result.
+    if(!std::isfinite(compensated_buffer)){
+        throw std::invalid_argument("Invalid compensated distance buffer");
+    }
+    // TODO 5:
+    // Return the compensated stopping buffer.
+    return compensated_buffer;
+}
+
 } // namespace vlm_planning

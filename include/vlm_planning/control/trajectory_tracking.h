@@ -79,4 +79,11 @@ double computeStopApproachSpeedLimit(
     double stop_buffer_m
 );
 
+[[nodiscard]]
+double computeStopBufferWithResponseDelay(
+    double stop_buffer_m,
+    double current_speed_mps,
+    double response_time_s
+);
+
 } // namespace vlm_planning
