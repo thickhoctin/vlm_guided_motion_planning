@@ -573,4 +573,105 @@ bool longitudinalCommandRespectsTarget(
     return true;
 }
 
+LongitudinalSupervisorState advanceLongitudinalSupervisor(
+    const LongitudinalSupervisorState& state,
+    const LongitudinalSupervisorInput& input,
+    const LongitudinalSupervisorConfig& config
+) {
+    // TODO 1: Validate all numeric values.
+    // Input speeds/distances must be finite and >= 0.
+    // Config:
+    // - cruise speed > 0
+    // - entry margin >= 0 and < cruise speed
+    // - stop buffer and tolerance >= 0
+    // - capture speed > 0
+    // - capture target speed >= 0 and <= cruise speed
+    // State's max_allowed_speed_mps must be finite, >= 0.
+    // Throw std::invalid_argument for invalid values.
+    if(!std::isfinite(state.max_allowed_speed_mps) || state.max_allowed_speed_mps < 0.0 ||
+    !std::isfinite(input.actual_speed_mps) || input.actual_speed_mps < 0.0 ||
+    !std::isfinite(input.remaining_distance_m) || input.remaining_distance_m < 0.0 ||
+    !std::isfinite(input.raw_target_speed_mps) || input.raw_target_speed_mps < 0.0 ||
+    config.cruise_speed_mps <= 0 || config.approach_entry_margin_mps < 0.0 || config.approach_entry_margin_mps >= config.cruise_speed_mps ||
+    config.stop_buffer_m < 0.0 || config.stop_tolerance_m < 0.0 ||
+    config.capture_speed_mps <= 0.0 || config.capture_target_speed_mps < 0.0 || config.capture_target_speed_mps > config.cruise_speed_mps
+    ){
+        throw std::invalid_argument("Invalid Longitudinal Supervisor parameters");
+    }
+    // Also reject unknown enum values:
+    switch (state.phase) {
+        case LongitudinalPhase::Cruise:
+        case LongitudinalPhase::StopApproach:
+        case LongitudinalPhase::StopHold:
+        case LongitudinalPhase::EmergencyBrake:
+            break;
+
+        default:
+            throw std::invalid_argument(
+                "Unknown longitudinal phase"
+            );
+    }
+
+    // TODO 2: Emergency has highest priority.
+    // If requested OR already in EmergencyBrake:
+    // return {EmergencyBrake, 0.0}.
+    if(input.emergency_requested || state.phase == vlm_planning::LongitudinalPhase::EmergencyBrake){
+        return {LongitudinalPhase::EmergencyBrake, 0.0};
+    }
+    // TODO 3: StopHold is latched.
+    // If already StopHold:
+    // return {StopHold, 0.0}.
+    if(state.phase == LongitudinalPhase::StopHold){
+        return {LongitudinalPhase::StopHold, 0.0};
+    }
+    // TODO 4: Check whether the vehicle
+    // is eligible for stop capture.
+    //
+    // Conditions:
+    //   input.has_moved
+    //   actual_speed < capture_speed
+    //   abs(remaining - buffer) <= tolerance
+    //   raw_target <= capture_target_speed
+    //
+    // If true:
+    //   return {StopHold, 0.0}.
+    if(input.has_moved && input.actual_speed_mps < config.capture_speed_mps &&
+    abs(input.remaining_distance_m - config.stop_buffer_m) <= config.stop_tolerance_m &&
+    input.raw_target_speed_mps <= config.capture_target_speed_mps){
+        return {LongitudinalPhase::StopHold, 0.0};
+    }
+    // TODO 5: If already in StopApproach:
+    //
+    // next_max_speed = min(
+    //     state.max_allowed_speed_mps,
+    //     input.raw_target_speed_mps
+    // );
+    //
+    // return {StopApproach, next_max_speed};
+    if(state.phase == LongitudinalPhase::StopApproach){
+        const double next_max_speed = std::min(
+            state.max_allowed_speed_mps,
+            input.raw_target_speed_mps
+        );
+        return {LongitudinalPhase::StopApproach, next_max_speed};
+    }
+    // TODO 6: Determine whether to enter
+    // StopApproach from Cruise.
+    //
+    // Require input.has_moved and:
+    //
+    // raw_target_speed <
+    //     cruise_speed - approach_entry_margin
+    //
+    // Return {StopApproach, raw_target_speed}.
+    if(input.has_moved && input.raw_target_speed_mps < config.cruise_speed_mps - config.approach_entry_margin_mps){
+        return {LongitudinalPhase::StopApproach, input.raw_target_speed_mps};
+    }
+    // TODO 7: Otherwise remain in Cruise.
+    //
+    // Return {Cruise, raw_target_speed}.
+
+    return {LongitudinalPhase::Cruise, input.raw_target_speed_mps};
+}
+
 } // namespace vlm_planning

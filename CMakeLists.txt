@@ -300,6 +300,14 @@ if(BUILD_TESTING)
         BridgeLongitudinalDiagnosticAcceptsBraking
         BridgeLongitudinalDiagnosticNoFeasible
 
+        # P2.3D.4A.6 - Longitudinal state machine
+        LongitudinalFsmCruiseToApproach
+        LongitudinalFsmMonotonicTarget
+        LongitudinalFsmCapturesAndLatchesHold
+        LongitudinalFsmNoFalseCapture
+        LongitudinalFsmEmergencyPriority
+        LongitudinalFsmInvalidInputs
+
     )
     
     

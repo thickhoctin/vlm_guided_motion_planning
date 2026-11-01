@@ -88,6 +88,24 @@ class Command(ct.Structure):
         ("planner_longitudinal_status", ct.c_int),
     ]
 
+
+def should_capture_stop(
+    vehicle_moved: bool,
+    speed_mps: float,
+    remaining_m: float,
+    target_speed_mps: float
+) -> bool:
+    return (
+        vehicle_moved
+        and math.isfinite(speed_mps)
+        and math.isfinite(remaining_m)
+        and math.isfinite(target_speed_mps)
+        and speed_mps < STOP_STABLE_SPEED_MPS
+        and abs(remaining_m - STOP_BUFFER_M)
+            <= STOP_ERROR_TOLERANCE_M
+        and 0.0 <= target_speed_mps <= 0.5
+    )
+
 # Stable stop counter
 def next_stop_streak(
     streak: int,
@@ -392,12 +410,87 @@ def main():
         stop_zone_ticks = 0
         vehicle_moved = False
 
+        stop_captured = False
+        capture_remaining_m = None
+        capture_location = None
+        hold_steer_norm = 0.0
+
         severe_accel_ticks = 0
         zero_target_throttle_ticks = 0
 
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
+            
+            if stop_captured:
+                # Once captured, never return to the
+                # Ackermann speed controller in this run.
+                vehicle.apply_control(
+                    carla.VehicleControl(
+                        throttle=0.0,
+                        brake=1.0,
+                        steer=hold_steer_norm,
+                        hand_brake=False
+                    )
+                )
+
+                world.tick()
+
+                v = vehicle.get_velocity()
+                speed_hold = math.hypot(v.x, v.y)
+
+                loc = vehicle.get_location()
+                drift_m = math.hypot(
+                    loc.x - capture_location.x,
+                    loc.y - capture_location.y
+                )
+
+                stable = (
+                    speed_hold < STOP_STABLE_SPEED_MPS
+                    and drift_m <= 0.05
+                )
+
+                stop_streak = (
+                    stop_streak + 1 if stable else 0
+                )
+
+                max_stop_streak = max(
+                    max_stop_streak, stop_streak
+                )
+
+                stop_zone_ticks += 1
+
+                if stop_streak >= STOP_STABLE_TICKS:
+                    stop_stable = True
+
+                    capture_error_m = (
+                        capture_remaining_m - STOP_BUFFER_M
+                    )
+
+                    # Conservative position check:
+                    # account for movement since capture.
+                    stop_success = (
+                        abs(capture_error_m) + drift_m
+                        <= STOP_ERROR_TOLERANCE_M
+                    )
+
+                    print(
+                        f"[STOP SETTLED] step={step} "
+                        f"stable_ticks={stop_streak} "
+                        f"capture_error={capture_error_m:+.3f} "
+                        f"drift={drift_m:.3f} "
+                        f"target_met={stop_success}"
+                    )
+                    break
+
+                if stop_zone_ticks >= MAX_STOP_ZONE_TICKS:
+                    print(
+                        f"[STOP HOLD TIMEOUT] "
+                        f"longest_streak={max_stop_streak}"
+                    )
+                    break
+
+                continue
 
             # CARLA returns physical wheel angles in degrees.
             # This average is an initial approximation.
@@ -474,15 +567,33 @@ def main():
             if observed_speed >= 0.5:
                 vehicle_moved = True
 
-            in_stop_zone = (
-                vehicle_moved
-                and command.speed_mps <= STOP_STABLE_SPEED_MPS
-                and command.remaining_distance_m
-                    <= STOP_BUFFER_M + 1.0
-            )
+            
+            if should_capture_stop(
+                vehicle_moved,
+                observed_speed,
+                command.remaining_distance_m,
+                command.speed_mps
+            ):
+                stop_captured = True
+                capture_remaining_m = (
+                    command.remaining_distance_m
+                )
+                capture_location = vehicle.get_location()
 
-            if in_stop_zone:
-                stop_zone_ticks += 1
+                # VehicleControl uses normalized steering,
+                # unlike Ackermann's steering in radians.
+                hold_steer_norm = vehicle.get_control().steer
+
+                print(
+                    f"[STOP CAPTURE] step={step} "
+                    f"speed={observed_speed:.3f} "
+                    f"remaining={capture_remaining_m:.3f}"
+                )
+                continue
+
+    
+            # if in_stop_zone:
+            #     stop_zone_ticks += 1
 
             previous_streak = stop_streak
 
@@ -741,6 +852,16 @@ def main():
                 raise RuntimeError(
                     "Nonfinite measured vehicle acceleration"
                 )
+            
+            if abs(measured_accel) > 6.0:
+                severe_accel_ticks += 1
+
+            if (
+                command.speed_mps <= STOP_STABLE_SPEED_MPS
+                and abs(speed_after_forward) > 0.2
+                and actual_control_after.throttle > 0.1
+            ):
+                zero_target_throttle_ticks += 1
 
             min_measured_accel = min(
                 min_measured_accel, measured_accel

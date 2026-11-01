@@ -94,4 +94,46 @@ bool longitudinalCommandRespectsTarget(
     double dt_s
 );
 
+enum class LongitudinalPhase {
+    Cruise,
+    StopApproach,
+    StopHold,
+    EmergencyBrake
+};
+
+struct LongitudinalSupervisorConfig {
+    double cruise_speed_mps{2.5};
+    double approach_entry_margin_mps{0.05};
+
+    double stop_buffer_m{5.0};
+    double stop_tolerance_m{0.5};
+
+    double capture_speed_mps{0.05};
+    double capture_target_speed_mps{0.5};
+};
+
+struct LongitudinalSupervisorInput {
+    double actual_speed_mps{};
+    double raw_target_speed_mps{};
+    double remaining_distance_m{};
+
+    bool has_moved{};
+    bool emergency_requested{};
+};
+
+struct LongitudinalSupervisorState {
+    LongitudinalPhase phase{
+        LongitudinalPhase::Cruise
+    };
+
+    double max_allowed_speed_mps{0.0};
+};
+
+[[nodiscard]]
+LongitudinalSupervisorState advanceLongitudinalSupervisor(
+    const LongitudinalSupervisorState& state,
+    const LongitudinalSupervisorInput& input,
+    const LongitudinalSupervisorConfig& config
+);
+
 } // namespace vlm_planning
