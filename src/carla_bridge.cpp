@@ -402,3 +402,85 @@ if (config->planner_shadow_enabled >= 1) {
     return 2;
 }
 }
+
+
+extern "C" int vlm_carla_longitudinal_supervisor_step(
+    const VlmCarlaLongitudinalStateC* previous,
+    const VlmCarlaLongitudinalInputC* input,
+    const VlmCarlaLongitudinalConfigC* config,
+    VlmCarlaLongitudinalStateC* next
+) {
+    if (next == nullptr) {
+        return 2;
+    }
+
+    *next = VlmCarlaLongitudinalStateC{};
+
+    if (previous == nullptr ||
+        input == nullptr ||
+        config == nullptr) {
+        return 2;
+    }
+
+    // Treat C-style boolean flags strictly.
+    if ((input->has_moved != 0 && input->has_moved != 1) ||
+        (input->emergency_requested != 0 &&
+         input->emergency_requested != 1)) {
+        return 2;
+    }
+
+    try {
+        const vlm_planning::LongitudinalSupervisorState
+            previous_cpp{
+                static_cast<vlm_planning::LongitudinalPhase>(
+                    previous->phase
+                ),
+                previous->max_allowed_speed_mps
+            };
+
+        const vlm_planning::LongitudinalSupervisorInput
+            input_cpp{
+                input->actual_speed_mps,
+                input->raw_target_speed_mps,
+                input->remaining_distance_m,
+                input->has_moved == 1,
+                input->emergency_requested == 1
+            };
+
+        const vlm_planning::LongitudinalSupervisorConfig
+            config_cpp{
+                config->cruise_speed_mps,
+                config->approach_entry_margin_mps,
+                config->stop_buffer_m,
+                config->stop_tolerance_m,
+                config->capture_speed_mps,
+                config->capture_target_speed_mps
+            };
+
+        // Reuse the existing FSM implementation.
+        const auto result =
+            vlm_planning::advanceLongitudinalSupervisor(
+                previous_cpp,
+                input_cpp,
+                config_cpp
+            );
+
+        next->phase = static_cast<int>(result.phase);
+        next->max_allowed_speed_mps =
+            result.max_allowed_speed_mps;
+
+        return 0;
+
+    } catch (const std::exception& error) {
+        std::cerr
+            << "[LONGITUDINAL FSM ERROR] "
+            << error.what() << '\n';
+        return 2;
+
+    } catch (...) {
+        std::cerr
+            << "[LONGITUDINAL FSM ERROR] Unknown error\n";
+        return 2;
+    }
+}
+

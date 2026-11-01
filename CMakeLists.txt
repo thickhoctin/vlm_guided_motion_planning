@@ -308,6 +308,13 @@ if(BUILD_TESTING)
         LongitudinalFsmEmergencyPriority
         LongitudinalFsmInvalidInputs
 
+        # P2.3D.4A.6B - C ABI longitudinal FSM shadow
+        BridgeFsmShadowCruise
+        BridgeFsmShadowApproachCap
+        BridgeFsmShadowHold
+        BridgeFsmShadowEmergency
+        BridgeFsmShadowInvalid
+
     )
     
     

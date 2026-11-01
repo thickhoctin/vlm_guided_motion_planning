@@ -636,7 +636,7 @@ LongitudinalSupervisorState advanceLongitudinalSupervisor(
     // If true:
     //   return {StopHold, 0.0}.
     if(input.has_moved && input.actual_speed_mps < config.capture_speed_mps &&
-    abs(input.remaining_distance_m - config.stop_buffer_m) <= config.stop_tolerance_m &&
+    std::abs(input.remaining_distance_m - config.stop_buffer_m) <= config.stop_tolerance_m &&
     input.raw_target_speed_mps <= config.capture_target_speed_mps){
         return {LongitudinalPhase::StopHold, 0.0};
     }

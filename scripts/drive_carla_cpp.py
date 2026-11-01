@@ -33,6 +33,14 @@ ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
 FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
 
 STEERING_RATE_RADPS = 0.4
+LONGITUDINAL_FSM_SHADOW = (
+    os.environ.get("LONGITUDINAL_FSM_SHADOW", "0") == "1"
+)
+LOG_VERBOSE = (
+    os.environ.get("CARLA_LOG_LEVEL", "compact")
+    == "verbose"
+)
+
 
 class Observation(ct.Structure):
     _fields_ = [
@@ -88,6 +96,33 @@ class Command(ct.Structure):
         ("planner_longitudinal_status", ct.c_int),
     ]
 
+
+class LongitudinalState(ct.Structure):
+    _fields_ = [
+        ("phase", ct.c_int),
+        ("max_allowed_speed_mps", ct.c_double),
+    ]
+
+
+class LongitudinalInput(ct.Structure):
+    _fields_ = [
+        ("actual_speed_mps", ct.c_double),
+        ("raw_target_speed_mps", ct.c_double),
+        ("remaining_distance_m", ct.c_double),
+        ("has_moved", ct.c_int),
+        ("emergency_requested", ct.c_int),
+    ]
+
+
+class LongitudinalConfig(ct.Structure):
+    _fields_ = [
+        ("cruise_speed_mps", ct.c_double),
+        ("approach_entry_margin_mps", ct.c_double),
+        ("stop_buffer_m", ct.c_double),
+        ("stop_tolerance_m", ct.c_double),
+        ("capture_speed_mps", ct.c_double),
+        ("capture_target_speed_mps", ct.c_double),
+    ]
 
 def should_capture_stop(
     vehicle_moved: bool,
@@ -245,6 +280,18 @@ def main():
         ct.POINTER(Command),
     ]
     library.vlm_carla_control_step.restype = ct.c_int
+    
+    library.vlm_carla_longitudinal_supervisor_step.argtypes = [
+        ct.POINTER(LongitudinalState),
+        ct.POINTER(LongitudinalInput),
+        ct.POINTER(LongitudinalConfig),
+        ct.POINTER(LongitudinalState),
+    ]
+
+    library.vlm_carla_longitudinal_supervisor_step.restype = (
+        ct.c_int
+    )
+
 
     # client = carla.Client(
     #     os.environ.get("CARLA_HOST", "127.0.0.1"), 2000
@@ -417,6 +464,38 @@ def main():
 
         severe_accel_ticks = 0
         zero_target_throttle_ticks = 0
+        
+        fsm_state = LongitudinalState(
+            0,   # Cruise
+            0.0
+        )
+
+        fsm_config = LongitudinalConfig(
+            TARGET_SPEED_MPS,
+            0.05,
+            STOP_BUFFER_M,
+            STOP_ERROR_TOLERANCE_M,
+            STOP_STABLE_SPEED_MPS,
+            0.5
+        )
+
+        fsm_phase_names = {
+            0: "CRUISE",
+            1: "STOP_APPROACH",
+            2: "STOP_HOLD",
+            3: "EMERGENCY_BRAKE",
+        }
+
+        fsm_transitions = 0
+        fsm_restricted_ticks = 0
+        fsm_premature_zero_ticks = 0
+        fsm_errors = 0
+        fsm_max_speed_reduction = 0.0
+
+        print(
+            "[FSM EXPERIMENT] "
+            f"shadow_enabled={LONGITUDINAL_FSM_SHADOW}"
+        )
 
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
@@ -515,7 +594,7 @@ def main():
 
             actual_control = vehicle.get_control()
 
-            if step < 12:
+            if step < 12 and LOG_VERBOSE: 
                 print(
                     f"[DEBUG step={step:03d}] "
                     f"forward_speed={forward_speed:+.6f} m/s "
@@ -566,8 +645,95 @@ def main():
 
             if observed_speed >= 0.5:
                 vehicle_moved = True
-
             
+            # P2.3D.4A.6B - Shadow-only FSM.
+            # The actual CARLA control command remains unchanged.
+
+            if LONGITUDINAL_FSM_SHADOW:
+                fsm_input = LongitudinalInput(
+                    observed_speed,
+                    command.speed_mps,
+                    command.remaining_distance_m,
+                    int(vehicle_moved),
+                    0  # No emergency trigger in this lesson
+                )
+
+                next_fsm_state = LongitudinalState()
+
+                fsm_status = (
+                    library.vlm_carla_longitudinal_supervisor_step(
+                        ct.byref(fsm_state),
+                        ct.byref(fsm_input),
+                        ct.byref(fsm_config),
+                        ct.byref(next_fsm_state)
+                    )
+                )
+
+                if fsm_status != 0:
+                    fsm_errors += 1
+                    print(
+                        f"[FSM ERROR] step={step:03d} "
+                        f"status={fsm_status}"
+                    )
+                    # Do not overwrite the previous state.
+                    # Existing CARLA driving remains unchanged.
+
+                else:
+                    previous_phase = fsm_state.phase
+
+                    # Save the returned state for the next tick.
+                    fsm_state = next_fsm_state
+
+                    if fsm_state.phase != previous_phase:
+                        fsm_transitions += 1
+
+                    # This is how much the FSM would
+                    # reduce the original target.
+                    speed_reduction = max(
+                        0.0,
+                        command.speed_mps
+                        - fsm_state.max_allowed_speed_mps
+                    )
+
+                    if speed_reduction > 1e-6:
+                        fsm_restricted_ticks += 1
+
+                    fsm_max_speed_reduction = max(
+                        fsm_max_speed_reduction,
+                        speed_reduction
+                    )
+
+                    # Warn if the FSM reaches zero speed
+                    # before the final stopping tolerance.
+                    premature_zero = (
+                        fsm_state.phase == 1
+                        and fsm_state.max_allowed_speed_mps
+                            <= 1e-6
+                        and command.remaining_distance_m
+                            > STOP_BUFFER_M
+                            + STOP_ERROR_TOLERANCE_M
+                    )
+
+                    if premature_zero:
+                        fsm_premature_zero_ticks += 1
+
+                    if (
+                        step % 10 == 0
+                        or fsm_state.phase != previous_phase
+                    ):
+                        print(
+                            f"[FSM SHADOW] step={step:03d} "
+                            f"phase="
+                            f"{fsm_phase_names[fsm_state.phase]} "
+                            f"raw={command.speed_mps:.3f} "
+                            f"allowed="
+                            f"{fsm_state.max_allowed_speed_mps:.3f} "
+                            f"reduction={speed_reduction:.3f} "
+                            f"remaining="
+                            f"{command.remaining_distance_m:.3f} "
+                            f"premature_zero={premature_zero}"
+                        )
+
             if should_capture_stop(
                 vehicle_moved,
                 observed_speed,
@@ -698,7 +864,7 @@ def main():
             previous_wheel_steer = steering_right
             previous_control_source = source
 
-            if step % 10 == 0:
+            if step % 10 ==0 and LOG_VERBOSE:
                 print(
                     f"[STEERING] step={step:03d} "
                     f"command={command.steer_rad_right:+.4f} "
@@ -711,7 +877,7 @@ def main():
             if command.planner_control_applied == 1:
                 planner_applied_steps += 1
 
-            if step % 10 == 0:
+            if step % 10 ==0 and LOG_VERBOSE:
                 source = (
                     "PLANNER"
                     if command.planner_control_applied == 1
@@ -730,7 +896,7 @@ def main():
             # P2.3D.1 - Log shadow-planner decisions.
             # This does not change the vehicle control.
 
-            if step % 10 == 0:
+            if step % 10 ==0 and LOG_VERBOSE:
                 if command.planner_shadow_status == 1:
                     print(
                         f"[PLANNER] step={step:03d} "
@@ -827,27 +993,57 @@ def main():
             actual_control_after = vehicle.get_control()
             simulation_dt = world.get_snapshot().timestamp.delta_seconds
              # Capture the whole braking region and any spikes.
+            
+            # After computing measured_accel and actual_control_after
+            if not math.isfinite(measured_accel):
+                raise RuntimeError("Nonfinite acceleration")
+
+            severe_accel = abs(measured_accel) > 6.0
+
+            unexpected_throttle = (
+                command.speed_mps <= STOP_STABLE_SPEED_MPS
+                and abs(speed_after_forward) > 0.2
+                and actual_control_after.throttle > 0.1
+            )
+
+            # Count every occurrence, even when not printed.
+            severe_accel_ticks += int(severe_accel)
+            zero_target_throttle_ticks += int(unexpected_throttle)
+
+            approach_sample = (
+                LONGITUDINAL_FSM_SHADOW
+                and fsm_state.phase == 1
+                and step % 10 == 0
+            )
+
             report_longitudinal = (
-                step % 10 == 0
-                or step >= 215
-                or abs(measured_accel) > 6.0
+                severe_accel
+                or unexpected_throttle
+                or approach_sample
+                or (
+                    LOG_VERBOSE
+                    and (step % 10 == 0 or step >= 215)
+                )
             )
 
             if report_longitudinal:
-                print(
-                    f"[LONG PHYS] step={step:03d} "
-                    f"dt={simulation_dt:.3f} "
-                    f"v_before={forward_speed:+.3f} "
-                    f"v_after={speed_after_forward:+.3f} "
-                    f"dvdt={measured_accel:+.3f} "
-                    f"carla_accel="
-                    f"{acceleration_carla_forward:+.3f} "
-                    f"target_speed={command.speed_mps:.3f} "
-                    f"ack_accel_limit="
-                    f"{abs(ackermann_acceleration):.3f} "
-                    f"throttle={actual_control_after.throttle:.3f} "
-                    f"brake={actual_control_after.brake:.3f}"
+                label = (
+                    "ANOMALY" if severe_accel or unexpected_throttle
+                    else "APPROACH"
                 )
+
+                print(
+                    f"[{label}] step={step:03d} "
+                    f"v={speed_after_forward:.3f} "
+                    f"target={command.speed_mps:.3f} "
+                    f"remaining={command.remaining_distance_m:.3f} "
+                    f"accel={measured_accel:+.3f} "
+                    f"throttle={actual_control_after.throttle:.3f} "
+                    f"brake={actual_control_after.brake:.3f} "
+                    f"severe={severe_accel} "
+                    f"unexpected_throttle={unexpected_throttle}"
+                )
+
             if not math.isfinite(measured_accel):
                 raise RuntimeError(
                     "Nonfinite measured vehicle acceleration"
@@ -874,7 +1070,7 @@ def main():
             measured_accel_count += 1
             actual_speed = math.hypot(velocity_after.x, velocity_after.y)
             
-            if step % 10 == 0:
+            if step % 10 ==0 and LOG_VERBOSE:
                 location = vehicle.get_location()
                 velocity_now = vehicle.get_velocity()
 
@@ -997,6 +1193,17 @@ def main():
         print(
             "[METRICS] Throttle while target zero: "
             f"{zero_target_throttle_ticks} ticks"
+        )
+        
+        print(
+            "[FSM METRICS] "
+            f"transitions={fsm_transitions} "
+            f"restricted_ticks={fsm_restricted_ticks} "
+            f"premature_zero_ticks="
+            f"{fsm_premature_zero_ticks} "
+            f"max_speed_reduction="
+            f"{fsm_max_speed_reduction:.3f} "
+            f"errors={fsm_errors}"
         )
 
 

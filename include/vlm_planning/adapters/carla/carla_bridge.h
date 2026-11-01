@@ -79,6 +79,40 @@ typedef struct {
     int planner_longitudinal_status;
 } VlmCarlaAckermannC;
 
+typedef struct {
+    // 0 Cruise, 1 StopApproach,
+    // 2 StopHold, 3 EmergencyBrake
+    int phase;
+    double max_allowed_speed_mps;
+} VlmCarlaLongitudinalStateC;
+
+typedef struct {
+    double actual_speed_mps;
+    double raw_target_speed_mps;
+    double remaining_distance_m;
+    int has_moved;
+    int emergency_requested;
+} VlmCarlaLongitudinalInputC;
+
+typedef struct {
+    double cruise_speed_mps;
+    double approach_entry_margin_mps;
+    double stop_buffer_m;
+    double stop_tolerance_m;
+    double capture_speed_mps;
+    double capture_target_speed_mps;
+} VlmCarlaLongitudinalConfigC;
+
+// Shadow-only adapter for the existing C++ FSM.
+// Return 0 on success, 2 on invalid input/error.
+// Does not send commands to CARLA.
+int vlm_carla_longitudinal_supervisor_step(
+    const VlmCarlaLongitudinalStateC* previous,
+    const VlmCarlaLongitudinalInputC* input,
+    const VlmCarlaLongitudinalConfigC* config,
+    VlmCarlaLongitudinalStateC* next
+);
+
 // Return codes:
 // 0 = Success
 // 1 = No forward waypoint
