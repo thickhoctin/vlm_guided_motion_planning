@@ -30,6 +30,17 @@ STOP_ERROR_TOLERANCE_M = 0.5
 # Choose planner mode from cli
 PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
 ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
+
+TERMINAL_BRAKE_MODE = os.environ.get(
+    "TERMINAL_BRAKE_MODE", "ackermann"
+)
+
+TERMINAL_BRAKE_FRACTION = float(
+    os.environ.get("TERMINAL_BRAKE_FRACTION", "0.15")
+)
+
+MAX_TERMINAL_BRAKE_TICKS = 80
+
 FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
 
 STEERING_RATE_RADPS = 0.4
@@ -255,9 +266,41 @@ def connect_or_launch_carla():
         "confirm RPC port 2000 is reachable."
     )
 
+def should_start_terminal_brake(
+    vehicle_moved: bool,
+    target_speed_mps: float,
+    remaining_m: float,
+) -> bool:
+    # TODO 1:
+    # Reject nonfinite or negative target speeds.
+    if not math.isfinite(target_speed_mps) or target_speed_mps < 0.0:
+        return False
+    # TODO 2:
+    # Reject nonfinite or negative remaining distances.
+    if not math.isfinite(remaining_m) or remaining_m < 0.0:
+        return False
+    # TODO 3:
+    # Return True only if:
+    # - the vehicle has moved
+    # - target speed <= STOP_STABLE_SPEED_MPS
+    # - remaining distance <= STOP_BUFFER_M + 1.5
+    if vehicle_moved and target_speed_mps <= STOP_STABLE_SPEED_MPS and remaining_m <= STOP_BUFFER_M + 1.5:
+        return True
 
 def main():
-    
+    if TERMINAL_BRAKE_MODE not in {
+        "ackermann", "direct_terminal"
+    }:
+        raise ValueError("Unknown terminal brake mode")
+
+    if (
+        not math.isfinite(TERMINAL_BRAKE_FRACTION)
+        or not 0.0 < TERMINAL_BRAKE_FRACTION <= 0.5
+    ):
+        raise ValueError(
+            "Terminal brake fraction must be in (0, 0.5]"
+        )
+
     if ACKERMANN_ACCEL_POLICY not in {
         "baseline", "fixed_stop"
     }:
@@ -718,7 +761,7 @@ def main():
                         fsm_premature_zero_ticks += 1
 
                     if (
-                        step % 10 == 0
+                        (step % 10 == 0 and LOG_VERBOSE)
                         or fsm_state.phase != previous_phase
                     ):
                         print(
@@ -734,11 +777,19 @@ def main():
                             f"premature_zero={premature_zero}"
                         )
 
-            if should_capture_stop(
-                vehicle_moved,
-                observed_speed,
-                command.remaining_distance_m,
-                command.speed_mps
+            direct_brake_stopped = (
+                terminal_brake_active
+                and observed_speed < STOP_STABLE_SPEED_MPS
+            )
+
+            if (
+                direct_brake_stopped
+                or should_capture_stop(
+                    vehicle_moved,
+                    observed_speed,
+                    command.remaining_distance_m,
+                    command.speed_mps
+                )
             ):
                 stop_captured = True
                 capture_remaining_m = (
@@ -757,10 +808,11 @@ def main():
                 )
                 continue
 
-    
             # if in_stop_zone:
             #     stop_zone_ticks += 1
-
+            if terminal_brake_ticks >= MAX_TERMINAL_BRAKE_TICKS:
+                print("[BRAKE TIMEOUT] Terminal stop not reached")
+                break
             previous_streak = stop_streak
 
             stop_streak = next_stop_streak(
@@ -821,9 +873,8 @@ def main():
             longitudinal_counts[longitudinal_status] += 1
 
             if (
-                step % 10 == 0
-                or longitudinal_status
-                    != previous_longitudinal_status
+                (step % 10 == 0 and LOG_VERBOSE)
+                or longitudinal_status != previous_longitudinal_status
             ):
                 print(
                     f"[LONG DIAG] step={step:03d} "
@@ -943,15 +994,67 @@ def main():
 
             # Record the C++ tracking metrics
             cross_track_errors.append(command.cross_track_error_m)
-            vehicle.apply_ackermann_control(
-                carla.VehicleAckermannControl(
-                    steer=command.steer_rad_right,
-                    steer_speed=command.steer_speed_radps,
-                    speed=command.speed_mps,
-                    acceleration=ackermann_acceleration,
-                    jerk=0.0
+
+            # CONTROL CARLA, DECIDED DO DO IT DIRECTLY OR USE ACKERMANN
+            # Decide once whether to start terminal braking.
+            if (
+                TERMINAL_BRAKE_MODE == "direct_terminal"
+                and not terminal_brake_active
+                and should_start_terminal_brake(
+                    vehicle_moved,
+                    command.speed_mps,
+                    command.remaining_distance_m
                 )
-            )
+            ):
+                terminal_brake_active = True
+                terminal_brake_start_speed = observed_speed
+                terminal_brake_start_remaining = (
+                    command.remaining_distance_m
+                )
+                terminal_brake_start_location = (
+                    vehicle.get_location()
+                )
+
+                # Direct VehicleControl uses normalized
+                # steering, not an angle in radians.
+                terminal_brake_steer = (
+                    vehicle.get_control().steer
+                )
+
+                print(
+                    f"[BRAKE START] step={step} "
+                    f"speed={observed_speed:.3f} "
+                    f"remaining="
+                    f"{terminal_brake_start_remaining:.3f} "
+                    f"brake={TERMINAL_BRAKE_FRACTION:.2f}"
+                )
+
+            if terminal_brake_active:
+                # Direct actuator authority:
+                # no simultaneous Ackermann command.
+                vehicle.apply_control(
+                    carla.VehicleControl(
+                        throttle=0.0,
+                        brake=TERMINAL_BRAKE_FRACTION,
+                        steer=terminal_brake_steer,
+                        hand_brake=False,
+                        reverse=False
+                    )
+                )
+                terminal_brake_ticks += 1
+
+            else:
+                # Preserve the original baseline behavior.
+                vehicle.apply_ackermann_control(
+                    carla.VehicleAckermannControl(
+                        steer=command.steer_rad_right,
+                        steer_speed=command.steer_speed_radps,
+                        speed=command.speed_mps,
+                        acceleration=ackermann_acceleration,
+                        jerk=0.0
+                    )
+                )
+
 
             world.tick()
             # P2.3C: Pace simulation for visual inspection.
@@ -994,6 +1097,31 @@ def main():
             simulation_dt = world.get_snapshot().timestamp.delta_seconds
              # Capture the whole braking region and any spikes.
             
+            if terminal_brake_active:
+                terminal_min_accel = min(
+                    terminal_min_accel,
+                    measured_accel
+                )
+
+                if abs(measured_accel) > 6.0:
+                    terminal_severe_ticks += 1
+
+                if actual_control_after.throttle > 0.01:
+                    terminal_positive_throttle_ticks += 1
+
+                if step % 5 == 0:
+                    print(
+                        f"[BRAKE SAMPLE] step={step} "
+                        f"speed={speed_after_forward:.3f} "
+                        f"remaining="
+                        f"{command.remaining_distance_m:.3f} "
+                        f"accel={measured_accel:+.3f} "
+                        f"throttle="
+                        f"{actual_control_after.throttle:.3f} "
+                        f"brake="
+                        f"{actual_control_after.brake:.3f}"
+                    )
+
             # After computing measured_accel and actual_control_after
             if not math.isfinite(measured_accel):
                 raise RuntimeError("Nonfinite acceleration")
@@ -1043,21 +1171,6 @@ def main():
                     f"severe={severe_accel} "
                     f"unexpected_throttle={unexpected_throttle}"
                 )
-
-            if not math.isfinite(measured_accel):
-                raise RuntimeError(
-                    "Nonfinite measured vehicle acceleration"
-                )
-            
-            if abs(measured_accel) > 6.0:
-                severe_accel_ticks += 1
-
-            if (
-                command.speed_mps <= STOP_STABLE_SPEED_MPS
-                and abs(speed_after_forward) > 0.2
-                and actual_control_after.throttle > 0.1
-            ):
-                zero_target_throttle_ticks += 1
 
             min_measured_accel = min(
                 min_measured_accel, measured_accel
@@ -1109,6 +1222,24 @@ def main():
                         )
                     )
                 )
+                
+            terminal_brake_active = False
+            terminal_brake_ticks = 0
+            terminal_brake_start_remaining = None
+            terminal_brake_start_speed = None
+            terminal_brake_start_location = None
+            terminal_brake_steer = 0.0
+
+            terminal_severe_ticks = 0
+            terminal_positive_throttle_ticks = 0
+            terminal_min_accel = float("inf")
+
+            print(
+                f"[BRAKE EXPERIMENT] "
+                f"mode={TERMINAL_BRAKE_MODE} "
+                f"fraction={TERMINAL_BRAKE_FRACTION:.2f}"
+            )
+
 
 
         final_location = vehicle.get_location()
@@ -1226,6 +1357,28 @@ def main():
             final_location.x - initial_location.x,
             final_location.y - initial_location.y
         )
+        
+        if terminal_brake_active:
+            terminal_distance = (
+                terminal_brake_start_location.distance(
+                    vehicle.get_location()
+                )
+            )
+
+            print(
+                f"[BRAKE SUMMARY] "
+                f"start_speed={terminal_brake_start_speed:.3f} "
+                f"start_remaining="
+                f"{terminal_brake_start_remaining:.3f} "
+                f"distance={terminal_distance:.3f} "
+                f"ticks={terminal_brake_ticks} "
+                f"min_accel={terminal_min_accel:+.3f} "
+                f"severe_ticks={terminal_severe_ticks} "
+                f"positive_throttle_ticks="
+                f"{terminal_positive_throttle_ticks} "
+                f"stop_success={stop_success}"
+            )
+
 
         print(f"Vehicle displacement: {displacement:.2f} m")
         if stop_success:
