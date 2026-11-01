@@ -15,11 +15,13 @@
 #include <algorithm>
 #include <array>
 
-extern "C" int vlm_carla_control_step(
+static int controlStepImpl(
     const VlmCarlaObservationC* observation,
     const VlmCarlaWaypointC* waypoints,
     size_t waypoint_count,
     const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
     VlmCarlaAckermannC* output
 ) {
     if (output == nullptr) {
@@ -120,6 +122,35 @@ extern "C" int vlm_carla_control_step(
             // yaw_rad = 0.0,
             // speed_mps = wp.speed_mps
             reference.push_back(vlm_planning::BicycleState{wp.x_m, -wp.y_m, 0.0, wp.speed_mps});
+        }
+
+        std::vector<vlm_planning::CircleObstacle> planner_obstacles;
+
+        planner_obstacles.reserve(obstacle_count);
+
+        for (std::size_t i = 0; i < obstacle_count; ++i) {
+            const auto& obstacle = obstacles[i];
+
+            // TODO 1:
+            // Validate finite x, y and radius.
+            if(!std::isfinite(obstacle.radius_m) || !std::isfinite(obstacle.x_m) || !std::isfinite(obstacle.y_m)){
+                throw std::invalid_argument("Invalid obstacles");
+            }
+            // TODO 2:
+            // Reject radius <= 0.
+            if(obstacle.radius_m <= 0){
+                throw std::invalid_argument("Invalid obstacles radius");
+            }
+            // TODO 3:
+            // Convert CARLA coordinates:
+            // x_planner = obstacle.x_m
+            // y_planner = -obstacle.y_m
+            const double x_planner = obstacle.x_m;
+            const double y_planner = - obstacle.y_m;
+            // TODO 4:
+            // Append the converted CircleObstacle
+            // to planner_obstacles.
+            planner_obstacles.push_back(vlm_planning::CircleObstacle{x_planner, y_planner, obstacle.radius_m});
         }
 
         // Reuse your existing lookahead selector.
@@ -292,7 +323,7 @@ if (config->planner_shadow_enabled >= 1) {
             params,
             horizon_steps,
             config->dt_s,
-            std::span<const vlm_planning::CircleObstacle>{},
+            planner_obstacles,
             1.0, // Illustrative ego collision radius
             score,
             vlm_planning::IntegrationMethod::Midpoint,
@@ -482,5 +513,43 @@ extern "C" int vlm_carla_longitudinal_supervisor_step(
             << "[LONGITUDINAL FSM ERROR] Unknown error\n";
         return 2;
     }
+}
+
+extern "C" int vlm_carla_control_step(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    VlmCarlaAckermannC* output
+) {
+    return controlStepImpl(
+        observation,
+        waypoints,
+        waypoint_count,
+        config,
+        nullptr,
+        0,
+        output
+    );
+}
+
+extern "C" int vlm_carla_control_step_with_obstacles(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
+    VlmCarlaAckermannC* output
+) {
+    return controlStepImpl(
+        observation,
+        waypoints,
+        waypoint_count,
+        config,
+        obstacles,
+        obstacle_count,
+        output
+    );
 }
 

@@ -26,6 +26,12 @@ typedef struct {
 } VlmCarlaWaypointC;
 
 typedef struct {
+    double x_m;
+    double y_m;
+    double radius_m;
+} VlmCarlaObstacleC;
+
+typedef struct {
     double rear_axle_offset_m;
     double wheelbase_m;
     double max_abs_steering_rad;
@@ -124,8 +130,21 @@ int vlm_carla_control_step(
     const VlmCarlaWaypointC* waypoints,
     size_t waypoint_count,
     const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
     VlmCarlaAckermannC* output
 );
+
+int vlm_carla_control_step_with_obstacles(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
+    VlmCarlaAckermannC* output
+);
+
 
 #ifdef __cplusplus
 }

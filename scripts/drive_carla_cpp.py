@@ -30,7 +30,9 @@ STOP_ERROR_TOLERANCE_M = 0.5
 # Choose planner mode from cli
 PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
 ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
-
+OBSTACLE_SHADOW = (
+    os.environ.get("OBSTACLE_SHADOW", "0") == "1"
+)
 TERMINAL_BRAKE_MODE = os.environ.get(
     "TERMINAL_BRAKE_MODE", "ackermann"
 )
@@ -71,6 +73,12 @@ class Waypoint(ct.Structure):
         ("speed_mps", ct.c_double),
     ]
 
+class Obstacle(ct.Structure):
+    _fields_ = [
+        ("x_m", ct.c_double),
+        ("y_m", ct.c_double),
+        ("radius_m", ct.c_double),
+    ]
 
 class Config(ct.Structure):
     _fields_ = [
@@ -284,9 +292,10 @@ def should_start_terminal_brake(
     # - the vehicle has moved
     # - target speed <= STOP_STABLE_SPEED_MPS
     # - remaining distance <= STOP_BUFFER_M + 1.5
-    if vehicle_moved and target_speed_mps <= STOP_STABLE_SPEED_MPS and remaining_m <= STOP_BUFFER_M + 1.5:
-        return True
-
+    return (vehicle_moved 
+            and target_speed_mps <= STOP_STABLE_SPEED_MPS 
+            and remaining_m <= STOP_BUFFER_M + 1.5)
+        
 def main():
     if TERMINAL_BRAKE_MODE not in {
         "ackermann", "direct_terminal"
@@ -323,7 +332,22 @@ def main():
         ct.POINTER(Command),
     ]
     library.vlm_carla_control_step.restype = ct.c_int
+
     
+    library.vlm_carla_control_step_with_obstacles.argtypes = [
+        ct.POINTER(Observation),
+        ct.POINTER(Waypoint),
+        ct.c_size_t,
+        ct.POINTER(Config),
+        ct.POINTER(Obstacle),
+        ct.c_size_t,
+        ct.POINTER(Command),
+    ]
+
+    library.vlm_carla_control_step_with_obstacles.restype = (
+        ct.c_int
+    )
+
     library.vlm_carla_longitudinal_supervisor_step.argtypes = [
         ct.POINTER(LongitudinalState),
         ct.POINTER(LongitudinalInput),
@@ -432,6 +456,25 @@ def main():
         route = RouteArray(
             *[Waypoint(*item) for item in reference]
         )
+        
+        virtual_obstacles = None
+
+        if OBSTACLE_SHADOW:
+            # Existing route generation ensures at least
+            # 12 waypoints, so index 6 is available.
+            obstacle_x = reference[6][0]
+            obstacle_y = reference[6][1]
+
+            virtual_obstacles = (Obstacle * 1)(
+                Obstacle(obstacle_x, obstacle_y, 0.6)
+            )
+
+            print(
+                f"[VIRTUAL OBSTACLE] "
+                f"x={obstacle_x:.2f} "
+                f"y={obstacle_y:.2f} "
+                f"radius=0.60"
+            )
 
         config = Config(
             0.0,   # Temporary actor-origin reference
@@ -456,6 +499,27 @@ def main():
         print("Route waypoints:", len(reference))
         print("C++ bridge:", LIBRARY)
         print("[VIEW] Switch to the CARLA window.")
+        
+        if OBSTACLE_SHADOW:
+            planner_status = command.planner_shadow_status
+
+            if planner_status != previous_obstacle_status:
+                obstacle = virtual_obstacles[0]
+
+                distance_to_obstacle = math.hypot(
+                    transform.location.x - obstacle.x_m,
+                    transform.location.y - obstacle.y_m
+                )
+
+                print(
+                    f"[OBSTACLE SHADOW] step={step:03d} "
+                    f"status={planner_status} "
+                    f"distance={distance_to_obstacle:.2f}m "
+                    f"selected={command.planner_selected_index}"
+                )
+
+            previous_obstacle_status = planner_status
+
 
         for remaining in range(5, 0, -1):
             print(f"[VIEW] Driving starts in {remaining}...", flush=True)
@@ -539,7 +603,23 @@ def main():
             "[FSM EXPERIMENT] "
             f"shadow_enabled={LONGITUDINAL_FSM_SHADOW}"
         )
+        terminal_brake_active = False
+        terminal_brake_ticks = 0
+        terminal_brake_start_remaining = None
+        terminal_brake_start_speed = None
+        terminal_brake_start_location = None
+        terminal_brake_steer = 0.0
 
+        terminal_severe_ticks = 0
+        terminal_positive_throttle_ticks = 0
+        terminal_min_accel = float("inf")
+
+        print(
+            f"[BRAKE EXPERIMENT] "
+            f"mode={TERMINAL_BRAKE_MODE} "
+            f"fraction={TERMINAL_BRAKE_FRACTION:.2f}"
+        )
+        previous_obstacle_status = None
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -664,13 +744,27 @@ def main():
             # Ask the C++ controller what to do
             command = Command()
 
-            status = library.vlm_carla_control_step(
-                ct.byref(observation),
-                route,
-                len(reference),
-                ct.byref(config),
-                ct.byref(command)
-            )
+
+            if OBSTACLE_SHADOW:
+                status = (
+                    library.vlm_carla_control_step_with_obstacles(
+                        ct.byref(observation),
+                        route,
+                        len(reference),
+                        ct.byref(config),
+                        virtual_obstacles,
+                        len(virtual_obstacles),
+                        ct.byref(command)
+                    )
+                )
+            else:
+                status = library.vlm_carla_control_step(
+                    ct.byref(observation),
+                    route,
+                    len(reference),
+                    ct.byref(config),
+                    ct.byref(command)
+                )
 
             if status != 0:
                 print(
@@ -1109,11 +1203,11 @@ def main():
                 if actual_control_after.throttle > 0.01:
                     terminal_positive_throttle_ticks += 1
 
-                if step % 5 == 0:
+                if terminal_brake_active:
                     print(
                         f"[BRAKE SAMPLE] step={step} "
                         f"speed={speed_after_forward:.3f} "
-                        f"remaining="
+                        f"remaining before ="
                         f"{command.remaining_distance_m:.3f} "
                         f"accel={measured_accel:+.3f} "
                         f"throttle="
@@ -1222,25 +1316,6 @@ def main():
                         )
                     )
                 )
-                
-            terminal_brake_active = False
-            terminal_brake_ticks = 0
-            terminal_brake_start_remaining = None
-            terminal_brake_start_speed = None
-            terminal_brake_start_location = None
-            terminal_brake_steer = 0.0
-
-            terminal_severe_ticks = 0
-            terminal_positive_throttle_ticks = 0
-            terminal_min_accel = float("inf")
-
-            print(
-                f"[BRAKE EXPERIMENT] "
-                f"mode={TERMINAL_BRAKE_MODE} "
-                f"fraction={TERMINAL_BRAKE_FRACTION:.2f}"
-            )
-
-
 
         final_location = vehicle.get_location()
         # P2.3C: Summarize tracking performance.
