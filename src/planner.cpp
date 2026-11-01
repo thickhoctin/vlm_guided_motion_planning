@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <array>
 #include <utility>
+#include <algorithm>
+#include <vector>
 
 namespace vlm_planning {
 
@@ -181,4 +183,60 @@ CandidateEvaluation evaluateBrakingFallback(
     
     return std::move(evaluations.front());
 }
+
+ObstacleDecision decideObstacleResponse(
+    const PlannerResult& result,
+    bool nominal_trajectory_collides
+) {
+    switch (result.status)
+    {
+    case PlannerStatus::TrajectorySelected:{
+        // TODO 1:
+        // If result.status == TrajectorySelected,
+        // verify that selected_index has a value.
+        if(result.status == PlannerStatus::TrajectorySelected){
+            if(!result.selected_index.has_value()){
+                throw std::invalid_argument("No selected index");
+            }
+        }
+        // TODO 2:
+        // Verify that selected_index is within
+        // result.evaluations and refers to
+        // a feasible candidate.
+        //
+        // Invalid combinations should throw
+        // std::invalid_argument.
+        const std::size_t index = *result.selected_index;
+        if(index >= result.evaluations.size()){
+            throw std::invalid_argument("Selected index out of range");
+        }
+        if(!result.evaluations[index].feasible()){
+            throw std::invalid_argument("Selected candidate is infeasible");
+        }
+
+        return nominal_trajectory_collides ? ObstacleDecision::Avoid : ObstacleDecision::Continue;
+    }
+    case PlannerStatus::NoCandidates: {
+        if(result.selected_index.has_value() || !result.evaluations.empty()){
+            throw std::invalid_argument("Inconsistent NoCandidates result");
+        }
+        return ObstacleDecision::StopRequested;
+    }
+    case PlannerStatus::NoFeasibleTrajectory: {
+        if(result.selected_index.has_value() || !result.evaluations.empty()){
+            throw std::invalid_argument( "Inconsistent NoFeasibleTrajectory result");
+        }
+        for(const auto& evaluation : result.evaluations){
+            if(evaluation.feasible()){
+                throw std::invalid_argument("Feasible candidate contradicts status");
+            }
+        }
+        return ObstacleDecision::StopRequested;
+    }
+    default:
+        throw std::invalid_argument("Unknown planner status");
+        break;
+    }
+}
+
 } // namespace vlm_planning

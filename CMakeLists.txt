@@ -315,6 +315,13 @@ if(BUILD_TESTING)
         BridgeFsmShadowEmergency
         BridgeFsmShadowInvalid
 
+        # P2.3D.5B.1 - Obstacle-aware decisions
+        ObstacleDecisionContinue
+        ObstacleDecisionAvoid
+        ObstacleDecisionStop
+        ObstacleDecisionInvalid
+        ObstacleDecisionPlannerIntegration
+
     )
     
     

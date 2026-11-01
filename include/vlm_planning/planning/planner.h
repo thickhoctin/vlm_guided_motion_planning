@@ -27,6 +27,18 @@ struct PlannerResult {
     std::optional<CandidateEvaluation> braking_fallback{};
 };
 
+enum class ObstacleDecision {
+    Continue,
+    Avoid,
+    StopRequested
+};
+
+[[nodiscard]]
+ObstacleDecision decideObstacleResponse(
+    const PlannerResult& result,
+    bool nominal_trajectory_collides
+);
+
 [[nodiscard]]
 PlannerResult planMotion(
     const BicycleState& initial_state,
