@@ -27,6 +27,13 @@ static int controlStepImpl(
     if (output == nullptr) {
         return 2;
     }
+    
+    if (observation == nullptr ||
+        config == nullptr ||
+        (waypoint_count > 0 && waypoints == nullptr) ||
+        (obstacle_count > 0 && obstacles == nullptr)) {
+        return 2;
+    }
 
     *output = VlmCarlaAckermannC{};
 
@@ -63,6 +70,12 @@ static int controlStepImpl(
             config->planner_shadow_enabled > 2) {
             throw std::invalid_argument(
                 "Invalid planner shadow mode"
+            );
+        }
+        if (obstacle_count > 0 &&
+            config->planner_shadow_enabled != 1) {
+            throw std::invalid_argument(
+                "Obstacle experiments require planner shadow mode"
             );
         }
         vlm_planning::BicycleParams params{};

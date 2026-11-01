@@ -500,27 +500,6 @@ def main():
         print("C++ bridge:", LIBRARY)
         print("[VIEW] Switch to the CARLA window.")
         
-        if OBSTACLE_SHADOW:
-            planner_status = command.planner_shadow_status
-
-            if planner_status != previous_obstacle_status:
-                obstacle = virtual_obstacles[0]
-
-                distance_to_obstacle = math.hypot(
-                    transform.location.x - obstacle.x_m,
-                    transform.location.y - obstacle.y_m
-                )
-
-                print(
-                    f"[OBSTACLE SHADOW] step={step:03d} "
-                    f"status={planner_status} "
-                    f"distance={distance_to_obstacle:.2f}m "
-                    f"selected={command.planner_selected_index}"
-                )
-
-            previous_obstacle_status = planner_status
-
-
         for remaining in range(5, 0, -1):
             print(f"[VIEW] Driving starts in {remaining}...", flush=True)
             time.sleep(1.0)
@@ -772,6 +751,24 @@ def main():
                     f"status={status}"
                 )
                 break
+            if OBSTACLE_SHADOW:
+                planner_status = command.planner_shadow_status
+
+                if planner_status != previous_obstacle_status:
+                    obstacle = virtual_obstacles[0]
+
+                    distance_to_obstacle = math.hypot(
+                        transform.location.x - obstacle.x_m,
+                        transform.location.y - obstacle.y_m
+                    )
+
+                    print(
+                        f"[OBSTACLE SHADOW] step={step:03d} "
+                        f"status={planner_status} "
+                        f"distance={distance_to_obstacle:.2f}m "
+                        f"selected={command.planner_selected_index}"
+                    )
+            previous_obstacle_status = planner_status
 
             
             # The C++ metrics and the speed observation

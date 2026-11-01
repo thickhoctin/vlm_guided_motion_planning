@@ -130,8 +130,6 @@ int vlm_carla_control_step(
     const VlmCarlaWaypointC* waypoints,
     size_t waypoint_count,
     const VlmCarlaConfigC* config,
-    const VlmCarlaObstacleC* obstacles,
-    size_t obstacle_count,
     VlmCarlaAckermannC* output
 );
 
