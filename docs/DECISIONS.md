@@ -1,6 +1,6 @@
 # Architecture Decision Log
 
-Updated: **2026-10-31**. Decisions reflect an evolving research prototype; record trade-offs and distinguish implemented systems from planned ones.
+Updated: **2026-11-02**. Decisions reflect an evolving research prototype; record trade-offs and distinguish implemented systems from planned ones.
 
 ## ADR-001 — Separate project (accepted)
 
@@ -53,3 +53,7 @@ Hard rate limiting uses observed steering and a bound in rad/s. Soft cost penali
 ## ADR-013 — Longitudinal authority gated, never direct by default (planned)
 
 P2.3D.4A will design a separate opt-in control mode. Enforce stopping-speed envelope and independent guards, validate CARLA Ackermann speed setpoint/acceleration mapping and physical response, and preserve baseline fallback. Planner-selected positive acceleration at zero requested speed must not be actuated.
+
+## ADR-014 — Demo-first P2.4–P2.7 sprint; P2.3 freeze (accepted 2026-11-02)
+
+The user needs a demonstrable end-to-end VLM-guided CARLA research prototype and interview narrative by **November 15, 2026**, not an open-ended production-quality controller. Freeze P2.3 as *MVP baseline usable; full scenarios incomplete*. Defer P2.3D.4A, broad obstacle avoidance, PID refinement and comprehensive dynamic-agent validation unless a narrowly demonstrated defect blocks safe simulated execution. Start P2.4.1 with genuine RGB observations, pretrained VLM and validated `KEEP_LANE`/`STOP` proposals. VLM text never directly controls steering or acceleration. A physical visible obstacle, conservative guard, logs and explicit inference timing/fallback are mandatory for the proposed demo. Sequential/checkpoint inference is acceptable if labeled as such. P2.5 learning, P2.6 evaluation and P2.7 portfolio are covered at MVP/interview depth rather than represented as completed research-grade phases. Detailed acceptance gates and a fallback ladder: [MVP_14_DAY_PLAN.md](MVP_14_DAY_PLAN.md).
