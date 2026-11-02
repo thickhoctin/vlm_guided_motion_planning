@@ -86,6 +86,26 @@ typedef struct {
 } VlmCarlaAckermannC;
 
 typedef struct {
+    // 0 = NotEvaluated
+    // 1 = NoObstacleAhead
+    // 2 = Continue
+    // 3 = BrakeRequired
+    // 4 = InsufficientDistance
+    // 5 = AssessmentError
+    int status;
+
+    // C-compatible boolean: 0 = false, 1 = true
+    int has_clearance;
+
+    // Meaningful only when has_clearance == 1.
+    double clearance_m;
+
+    double immediate_stop_distance_m;
+    double required_stop_distance_m;
+} VlmCarlaStopRiskC;
+
+
+typedef struct {
     // 0 Cruise, 1 StopApproach,
     // 2 StopHold, 3 EmergencyBrake
     int phase;
@@ -162,6 +182,18 @@ int vlm_carla_control_step_with_obstacle_decision(
     size_t obstacle_count,
     VlmCarlaAckermannC* output,
     int* decision_out
+);
+
+int vlm_carla_control_step_with_obstacle_decision_and_risk(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
+    VlmCarlaAckermannC* output,
+    int* decision_out,
+    VlmCarlaStopRiskC* risk_out
 );
 
 

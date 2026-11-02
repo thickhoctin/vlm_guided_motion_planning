@@ -335,6 +335,13 @@ if(BUILD_TESTING)
         StopRiskLateralAndRotated
         StopRiskInvalidInputs
 
+        # P2.3D.5C.2 - CARLA stopping-risk shadow
+        BridgeStopRiskNoObstacleAhead
+        BridgeStopRiskContinue
+        BridgeStopRiskEarlyVsPlanner
+        BridgeStopRiskInsufficientDistance
+        BridgeStopRiskRotatedFrame
+        BridgeStopRiskInvalidInputs
 
     )
     

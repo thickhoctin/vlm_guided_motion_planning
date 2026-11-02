@@ -115,6 +115,14 @@ class Command(ct.Structure):
         ("planner_longitudinal_status", ct.c_int),
     ]
 
+class StopRisk(ct.Structure):
+    _fields_ = [
+        ("status", ct.c_int),
+        ("has_clearance", ct.c_int),
+        ("clearance_m", ct.c_double),
+        ("immediate_stop_distance_m", ct.c_double),
+        ("required_stop_distance_m", ct.c_double),
+    ]
 
 class LongitudinalState(ct.Structure):
     _fields_ = [
@@ -337,6 +345,22 @@ def main():
     ]
 
     library.vlm_carla_control_step_with_obstacle_decision.restype = (
+        ct.c_int
+    )
+    
+    library.vlm_carla_control_step_with_obstacle_decision_and_risk.argtypes = [
+        ct.POINTER(Observation),
+        ct.POINTER(Waypoint),
+        ct.c_size_t,
+        ct.POINTER(Config),
+        ct.POINTER(Obstacle),
+        ct.c_size_t,
+        ct.POINTER(Command),
+        ct.POINTER(ct.c_int),
+        ct.POINTER(StopRisk),
+    ]
+
+    library.vlm_carla_control_step_with_obstacle_decision_and_risk.restype = (
         ct.c_int
     )
 
@@ -628,6 +652,23 @@ def main():
 
         previous_obstacle_decision = None
 
+        stop_risk_names = {
+            0: "NOT_EVALUATED",
+            1: "NO_OBSTACLE_AHEAD",
+            2: "CONTINUE",
+            3: "BRAKE_REQUIRED",
+            4: "INSUFFICIENT_DISTANCE",
+            5: "ASSESSMENT_ERROR",
+        }
+
+        stop_risk_counts = {
+            code: 0 for code in stop_risk_names
+        }
+
+        previous_stop_risk_status = None
+        first_brake_required_step = None
+        first_planner_stop_step = None
+
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -752,11 +793,13 @@ def main():
             # Ask the C++ controller what to do
             command = Command()
 
+            
             obstacle_decision_code = ct.c_int(0)
+            stop_risk = StopRisk()
 
             if OBSTACLE_SHADOW:
                 status = (
-                    library.vlm_carla_control_step_with_obstacle_decision(
+                    library.vlm_carla_control_step_with_obstacle_decision_and_risk(
                         ct.byref(observation),
                         route,
                         len(reference),
@@ -765,6 +808,7 @@ def main():
                         len(virtual_obstacles),
                         ct.byref(command),
                         ct.byref(obstacle_decision_code),
+                        ct.byref(stop_risk),
                     )
                 )
             else:
@@ -775,6 +819,7 @@ def main():
                     ct.byref(config),
                     ct.byref(command)
                 )
+
 
             if status != 0:
                 print(
@@ -810,7 +855,46 @@ def main():
                         f"selected={selected}"
                     )
 
-                previous_obstacle_decision = decision
+                previous_obstacle_decision = decision                
+                risk_status = stop_risk.status
+
+                if risk_status not in stop_risk_names:
+                    raise RuntimeError(
+                        f"Unknown stopping-risk status: {risk_status}"
+                    )
+
+                stop_risk_counts[risk_status] += 1
+
+                if (
+                    risk_status in (3, 4)
+                    and first_brake_required_step is None
+                ):
+                    first_brake_required_step = step
+
+                if (
+                    decision == 3
+                    and first_planner_stop_step is None
+                ):
+                    first_planner_stop_step = step
+
+                if risk_status != previous_stop_risk_status:
+                    clearance = (
+                        f"{stop_risk.clearance_m:.2f}m"
+                        if stop_risk.has_clearance
+                        else "N/A"
+                    )
+
+                    print(
+                        f"[STOP RISK] step={step:03d} "
+                        f"status={stop_risk_names[risk_status]} "
+                        f"clearance={clearance} "
+                        f"required={stop_risk.required_stop_distance_m:.2f}m "
+                        f"immediate={stop_risk.immediate_stop_distance_m:.2f}m "
+                        f"planner_decision={obstacle_decision_names[decision]}"
+                    )
+
+                previous_stop_risk_status = risk_status
+
             
             # The C++ metrics and the speed observation
             # now correspond to the SAME simulator frame.
@@ -1364,6 +1448,34 @@ def main():
             )
 
             print(f"[OBSTACLE DECISION METRICS] {summary}")
+            risk_summary = " ".join(
+                f"{name}={stop_risk_counts[code]}"
+                for code, name in stop_risk_names.items()
+            )
+
+            print(f"[STOP RISK METRICS] {risk_summary}")
+
+            if (
+                first_brake_required_step is not None
+                and first_planner_stop_step is not None
+            ):
+                lead_time_s = (
+                    first_planner_stop_step
+                    - first_brake_required_step
+                ) * DT
+
+                print(
+                    f"[EARLY DETECTION] "
+                    f"risk_step={first_brake_required_step} "
+                    f"planner_stop_step={first_planner_stop_step} "
+                    f"lead_time={lead_time_s:.2f}s"
+                )
+            else:
+                print(
+                    "[EARLY DETECTION] "
+                    "Comparison unavailable: one or both "
+                    "transitions did not occur"
+                )
 
         # P2.3C: Summarize tracking performance.
         if cross_track_errors:
