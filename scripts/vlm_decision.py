@@ -11,18 +11,29 @@ from transformers import AutoProcessor, AutoModelForMultimodalLM
 MODEL_ID = "Qwen/Qwen3-VL-2B-Instruct"
 
 PROMPT = """
-You are analyzing a forward-facing driving camera image.
+Analyze the attached front-facing driving camera image.
 
-Choose one maneuver:
-- KEEP_LANE: the lane immediately ahead appears clear.
-- STOP: an obstacle appears to block the lane ahead,
-  or the situation is uncertain.
+Your task is to detect whether another road vehicle
+occupies the ego vehicle's lane directly ahead.
 
-Return ONLY valid JSON, with no Markdown:
-{"maneuver": "KEEP_LANE", "reason": "Short visual explanation"}
+This is a controlled CARLA obstacle-detection experiment,
+not a complete traffic-rule decision system.
 
-The maneuver must be KEEP_LANE or STOP.
-Do not invent object distances.
+Rules:
+1. If a car, truck, or bus is visible directly ahead
+   in the ego lane, choose STOP.
+2. If no vehicle occupies the ego lane ahead,
+   choose KEEP_LANE.
+3. If uncertain, choose STOP.
+
+Do not assume a visible vehicle is moving or parked.
+Do not invent distances, speeds, or traffic-light states.
+
+Return ONLY a JSON object:
+{
+  "maneuver": "STOP",
+  "reason": "A vehicle is directly ahead in the ego lane."
+}
 """
 
 
@@ -70,8 +81,19 @@ def main():
         raise RuntimeError("CUDA not available")
 
     with Image.open(image_path) as image:
+        rgb_image = image.convert("RGB")
         print("Image resolution:", image.size)
-
+    print("Input image:", image_path)
+    print("Resolution:", rgb_image.size)
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "image": rgb_image},
+                {"type": "text", "text": PROMPT},
+            ],
+        }
+    ]
     print("Loading model:", MODEL_ID)
 
     processor = AutoProcessor.from_pretrained(MODEL_ID)
@@ -97,7 +119,12 @@ def main():
         return_dict=True,
         return_tensors="pt",
     ).to(model.device)
+    print("Processor keys:", list(inputs.keys()))
 
+    if "pixel_values" not in inputs:
+        raise RuntimeError("VLM did not receive image pixels!")
+
+    print("Image tensor:", inputs["pixel_values"].shape)
     torch.cuda.synchronize()
     start = time.perf_counter()
 

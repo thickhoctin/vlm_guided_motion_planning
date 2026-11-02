@@ -3,12 +3,18 @@ import time
 import carla
 from pathlib import Path
 from queue import Queue, Full, Empty
+from drive_carla_cpp import connect_or_launch_carla
 
 # Connect to our running CARLA server
-
 host = os.environ.get("CARLA_HOST", "127.0.0.1")
-client = carla.Client(host, 2000)
-client.set_timeout(30.0)
+client = connect_or_launch_carla()
+
+#
+SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
+
+if SCENE not in {"clear", "blocked"}:
+    raise ValueError("CARLA_SCENE must be clear or blocked")
+
 
 world = client.load_world("Town01_Opt",
                           carla.MapLayer.Buildings | carla.MapLayer.StreetLights
@@ -23,17 +29,68 @@ spawn_points = world.get_map().get_spawn_points()
 
 vehicle = None
 camera = None
+obstacle = None
 
 try:
     # Try spawn points until we find a free one.
-    for spawn_point in spawn_points:
-        vehicle = world.try_spawn_actor(blueprint, spawn_point)
 
-        if vehicle is not None:
-            break
+    map_obj = world.get_map()
+
+    for spawn_point in spawn_points:
+        # Find the lane containing the ego spawn point.
+        ego_wp = map_obj.get_waypoint(
+            spawn_point.location,
+            project_to_road=True,
+            lane_type=carla.LaneType.Driving,
+        )
+
+        if ego_wp is None or ego_wp.is_junction:
+            continue
+
+        # Find one unambiguous road continuation.
+        future = ego_wp.next(12.0)
+
+        if len(future) != 1 or future[0].is_junction:
+            continue
+
+        vehicle = world.try_spawn_actor(
+            blueprint, spawn_point
+        )
+
+        if vehicle is None:
+            continue
+
+        if SCENE == "blocked":
+            # TODO 1:
+            # Take the transform of future[0].
+            obstacle_transform = future[0].transform
+
+            # Lift slightly to avoid ground penetration.
+            obstacle_transform.location.z += 0.15
+
+            # TODO 2:
+            # Spawn another real vehicle actor.
+            obstacle = world.try_spawn_actor(
+                blueprint, obstacle_transform
+            )
+
+            if obstacle is None:
+                vehicle.destroy()
+                vehicle = None
+                continue
+
+            # Keep the obstacle stationary.
+            obstacle.set_simulate_physics(False)
+
+            print("[OBSTACLE] Spawned:", obstacle.id)
+            print("[OBSTACLE] Location:",
+                  obstacle.get_location())
+
+        break
 
     if vehicle is None:
-        raise RuntimeError("No available vehicle spawn point")
+        raise RuntimeError("No suitable spawn point")
+
 
     print("Vehicle ID:", vehicle.id)
     print("Vehicle transform:", vehicle.get_transform())
@@ -42,12 +99,6 @@ try:
     position = vehicle.get_location()
     # spectator = world.get_spectator()
 
-    # spectator.set_transform(
-    #     carla.Transform(
-    #         position + carla.Location(z=18.0),
-    #         carla.Rotation(pitch=-90.0)
-    #     )
-    # )
     # Wait for the simulator to update actor states.
     world.wait_for_tick()
     # Third persion chase camera
@@ -108,7 +159,7 @@ try:
 
     output_dir = Path("outputs/carla")
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / "first_rgb.png"
+    output_path = output_dir / f"{SCENE}_rgb.png"
 
     image.save_to_disk(str(output_path))
     print("Saved:", output_path)
@@ -129,3 +180,6 @@ finally:
     if vehicle is not None:
         vehicle.destroy()
         print("Vehicle destroyed.")
+    if obstacle is not None:
+        obstacle.destroy()
+        print("Obstacle destroyed")
