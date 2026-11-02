@@ -326,6 +326,15 @@ if(BUILD_TESTING)
         BridgeObstacleDecisionNotEvaluated
         BridgeObstacleDecisionContinue
         BridgeObstacleDecisionStop
+        
+        # P2.3D.5C.1 - Early obstacle stopping risk
+        StopRiskNoObstacleAhead
+        StopRiskContinue
+        StopRiskBrakeRequired
+        StopRiskInsufficientDistance
+        StopRiskLateralAndRotated
+        StopRiskInvalidInputs
+
 
     )
     

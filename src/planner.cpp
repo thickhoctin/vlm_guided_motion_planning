@@ -1,6 +1,7 @@
 
 #include "vlm_planning/planning/planner.h"
 #include "vlm_planning/safety/collision_check.h"
+#include "vlm_planning/control/trajectory_tracking.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -8,7 +9,7 @@
 #include <utility>
 #include <algorithm>
 #include <vector>
-
+#include <limits>
 namespace vlm_planning {
 
 PlannerResult planMotion(
@@ -238,5 +239,160 @@ ObstacleDecision decideObstacleResponse(
         break;
     }
 }
+
+ObstacleStoppingAssessment assessForwardObstacleStopping(
+    const BicycleState& ego,
+    std::span<const CircleObstacle> obstacles,
+    double ego_radius_m,
+    double deceleration_mps2,
+    double response_time_s,
+    double safety_margin_m
+) {
+    // Validate state and stopping configuration.
+    if (!std::isfinite(ego.x_m) ||
+        !std::isfinite(ego.y_m) ||
+        !std::isfinite(ego.yaw_rad) ||
+        !std::isfinite(ego.speed_mps) ||
+        ego.speed_mps < 0.0 ||
+        !std::isfinite(ego_radius_m) ||
+        ego_radius_m <= 0.0 ||
+        !std::isfinite(deceleration_mps2) ||
+        deceleration_mps2 <= 0.0 ||
+        !std::isfinite(response_time_s) ||
+        response_time_s < 0.0 ||
+        !std::isfinite(safety_margin_m) ||
+        safety_margin_m < 0.0) {
+        throw std::invalid_argument(
+            "Invalid stopping assessment input"
+        );
+    }
+
+    for (const auto& obstacle : obstacles) {
+        if (!std::isfinite(obstacle.x_m) ||
+            !std::isfinite(obstacle.y_m) ||
+            !std::isfinite(obstacle.radius_m) ||
+            obstacle.radius_m <= 0.0) {
+            throw std::invalid_argument(
+                "Invalid obstacle geometry"
+            );
+        }
+    }
+
+    // TODO 1:
+    // Calculate v^2 / (2*a).
+    const double braking_distance_m = (ego.speed_mps * ego.speed_mps) / (2 * deceleration_mps2);
+
+    const double immediate_distance_m =
+        braking_distance_m + safety_margin_m;
+
+    if (!std::isfinite(immediate_distance_m)) {
+        throw std::invalid_argument(
+            "Invalid immediate stopping distance"
+        );
+    }
+
+    // Reuse your existing response-delay helper.
+    const double required_distance_m =
+        computeStopBufferWithResponseDelay(
+            immediate_distance_m,
+            ego.speed_mps,
+            response_time_s
+        );
+
+    ObstacleStoppingAssessment assessment{};
+    assessment.immediate_stop_distance_m =
+        immediate_distance_m;
+    assessment.required_stop_distance_m =
+        required_distance_m;
+
+    const double c = std::cos(ego.yaw_rad);
+    const double s = std::sin(ego.yaw_rad);
+
+    double nearest_clearance =
+        std::numeric_limits<double>::infinity();
+
+    for (const auto& obstacle : obstacles) {
+        const double dx = obstacle.x_m - ego.x_m;
+        const double dy = obstacle.y_m - ego.y_m;
+
+        // TODO 2:
+        // Project the displacement into the ego frame.
+        const double forward_m = dx * c + dy * s;
+        const double lateral_m = -dx * s + dy * c;
+
+        const double combined_radius =
+            ego_radius_m + obstacle.radius_m;
+
+        if (!std::isfinite(forward_m) ||
+            !std::isfinite(lateral_m) ||
+            !std::isfinite(combined_radius)) {
+            throw std::invalid_argument(
+                "Invalid projected obstacle geometry"
+            );
+        }
+
+        // No forward-ray intersection.
+        if (std::abs(lateral_m) > combined_radius) {
+            continue;
+        }
+
+        // TODO 3:
+        // Calculate the half-chord:
+        //
+        // sqrt(max(0.0,
+        //     R*R - lateral_m*lateral_m))
+        const double half_chord_m = std::sqrt(std::max(0.0, combined_radius * combined_radius - lateral_m * lateral_m));
+
+        const double entry_m = forward_m - half_chord_m;
+        const double exit_m = forward_m + half_chord_m;
+
+        if (!std::isfinite(entry_m) ||
+            !std::isfinite(exit_m)) {
+            throw std::invalid_argument(
+                "Invalid obstacle intersection"
+            );
+        }
+
+        if (exit_m < 0.0) {
+            continue;
+        }
+
+        // TODO 4:
+        // Available clearance for this obstacle:
+        // max(0.0, entry_m)
+        const double clearance_m = std::max(0.0, entry_m);
+
+        nearest_clearance =
+            std::min(nearest_clearance, clearance_m);
+    }
+
+    if (std::isinf(nearest_clearance)) {
+        return assessment;
+    }
+
+    assessment.clearance_m = nearest_clearance;
+
+    // TODO 5:
+    //
+    // If clearance <= immediate_distance:
+    //     InsufficientDistance
+    //
+    // Else if clearance <= required_distance:
+    //     BrakeRequired
+    //
+    // Otherwise:
+    //     Continue
+    //
+    // Set assessment.status accordingly.
+    if (assessment.clearance_m <= immediate_distance_m){
+        assessment.status = ObstacleStoppingStatus::InsufficientDistance;
+    } else if(assessment.clearance_m <= required_distance_m){
+        assessment.status = ObstacleStoppingStatus::BrakeRequired;
+    } else{
+        assessment.status = ObstacleStoppingStatus::Continue;
+    }
+    return assessment;
+}
+
 
 } // namespace vlm_planning
