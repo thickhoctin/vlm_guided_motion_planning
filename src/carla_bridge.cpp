@@ -22,8 +22,12 @@ static int controlStepImpl(
     const VlmCarlaConfigC* config,
     const VlmCarlaObstacleC* obstacles,
     size_t obstacle_count,
-    VlmCarlaAckermannC* output
+    VlmCarlaAckermannC* output,
+    int* decision_out
 ) {
+    if (decision_out != nullptr) {
+        *decision_out = 0;
+    }
     if (output == nullptr) {
         return 2;
     }
@@ -330,6 +334,7 @@ if (config->planner_shadow_enabled >= 1) {
         // TODO 3 concept: reuse the planner you
         // implemented in P2.2.
         constexpr double route_corridor_half_width_m = 0.75;
+        constexpr double ego_collision_radius_m = 1.0;
         const auto result = vlm_planning::planMotion(
             ego,
             candidates,
@@ -337,12 +342,67 @@ if (config->planner_shadow_enabled >= 1) {
             horizon_steps,
             config->dt_s,
             planner_obstacles,
-            1.0, // Illustrative ego collision radius
+            ego_collision_radius_m, // Illustrative ego collision radius
             score,
             vlm_planning::IntegrationMethod::Midpoint,
             reference,
             route_corridor_half_width_m
         );
+        
+        // P2.3D.5B.2 - Shadow-only obstacle decision.
+        if (decision_out != nullptr && obstacle_count > 0) {
+
+            // Nominal control is the existing Pure Pursuit
+            // steering and longitudinal acceleration.
+            const vlm_planning::BicycleControl nominal_control{
+                steering,
+                accel
+            };
+
+            // Predict the original controller's motion
+            // using the SAME horizon as planMotion().
+            const auto nominal_states =
+                vlm_planning::simulateBicycleTrajectory(
+                    ego,
+                    nominal_control,
+                    params,
+                    horizon_steps,
+                    config->dt_s,
+                    vlm_planning::IntegrationMethod::Midpoint
+                );
+
+            const bool nominal_collides =
+                vlm_planning::trajectoryCollidesWithCircles(
+                    nominal_states,
+                    planner_obstacles,
+                    ego_collision_radius_m
+                );
+
+            const auto decision =
+                vlm_planning::decideObstacleResponse(
+                    result,
+                    nominal_collides
+                );
+
+            switch (decision) {
+                case vlm_planning::ObstacleDecision::Continue:
+                    *decision_out = 1;
+                    break;
+
+                case vlm_planning::ObstacleDecision::Avoid:
+                    *decision_out = 2;
+                    break;
+
+                case vlm_planning::ObstacleDecision::StopRequested:
+                    *decision_out = 3;
+                    break;
+
+                default:
+                    throw std::logic_error(
+                        "Unknown obstacle decision"
+                    );
+            }
+        }
 
         // TODO 4 concept: inspect the chosen candidate
         // without applying it to CARLA.
@@ -438,10 +498,16 @@ if (config->planner_shadow_enabled >= 1) {
         return 0;
 
     } catch (const std::exception& e) {
+        if (decision_out != nullptr && obstacle_count > 0) {
+            *decision_out = 4;
+        }
         std::cerr << "[C++ Bridge ERROR] "
               << e.what() << '\n';
         return 2;
     }  catch (...) {
+        if (decision_out != nullptr && obstacle_count > 0) {
+            *decision_out = 4;
+        }
         std::cerr << "[C++ Bridge ERROR] Unknown exception\n";
     return 2;
 }
@@ -542,7 +608,8 @@ extern "C" int vlm_carla_control_step(
         config,
         nullptr,
         0,
-        output
+        output,
+        nullptr
     );
 }
 
@@ -562,7 +629,36 @@ extern "C" int vlm_carla_control_step_with_obstacles(
         config,
         obstacles,
         obstacle_count,
-        output
+        output,
+        nullptr
     );
 }
+
+
+extern "C" int vlm_carla_control_step_with_obstacle_decision(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
+    VlmCarlaAckermannC* output,
+    int* decision_out
+) {
+    if (decision_out == nullptr) {
+        return 2;
+    }
+
+    return controlStepImpl(
+        observation,
+        waypoints,
+        waypoint_count,
+        config,
+        obstacles,
+        obstacle_count,
+        output,
+        decision_out
+    );
+}
+
 

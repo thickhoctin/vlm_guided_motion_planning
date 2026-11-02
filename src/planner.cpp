@@ -223,7 +223,7 @@ ObstacleDecision decideObstacleResponse(
         return ObstacleDecision::StopRequested;
     }
     case PlannerStatus::NoFeasibleTrajectory: {
-        if(result.selected_index.has_value() || !result.evaluations.empty()){
+        if(result.selected_index.has_value() || result.evaluations.empty()){
             throw std::invalid_argument( "Inconsistent NoFeasibleTrajectory result");
         }
         for(const auto& evaluation : result.evaluations){

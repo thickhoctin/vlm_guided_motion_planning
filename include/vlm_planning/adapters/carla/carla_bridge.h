@@ -143,6 +143,27 @@ int vlm_carla_control_step_with_obstacles(
     VlmCarlaAckermannC* output
 );
 
+//
+// P2.3D.5B.2 - Obstacle decision shadow output
+//
+// decision_out:
+// 0 = NotEvaluated
+// 1 = Continue
+// 2 = Avoid
+// 3 = StopRequested
+// 4 = PlannerError
+//
+int vlm_carla_control_step_with_obstacle_decision(
+    const VlmCarlaObservationC* observation,
+    const VlmCarlaWaypointC* waypoints,
+    size_t waypoint_count,
+    const VlmCarlaConfigC* config,
+    const VlmCarlaObstacleC* obstacles,
+    size_t obstacle_count,
+    VlmCarlaAckermannC* output,
+    int* decision_out
+);
+
 
 #ifdef __cplusplus
 }

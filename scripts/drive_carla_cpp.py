@@ -321,8 +321,24 @@ def main():
         raise FileNotFoundError(
             f"Build the C++ bridge first: {LIBRARY}"
         )
-
+    
+    # Ctype function declarations
     library = ct.CDLL(str(LIBRARY))
+    
+    library.vlm_carla_control_step_with_obstacle_decision.argtypes = [
+        ct.POINTER(Observation),
+        ct.POINTER(Waypoint),
+        ct.c_size_t,
+        ct.POINTER(Config),
+        ct.POINTER(Obstacle),
+        ct.c_size_t,
+        ct.POINTER(Command),
+        ct.POINTER(ct.c_int),
+    ]
+
+    library.vlm_carla_control_step_with_obstacle_decision.restype = (
+        ct.c_int
+    )
 
     library.vlm_carla_control_step.argtypes = [
         ct.POINTER(Observation),
@@ -597,8 +613,21 @@ def main():
             f"[BRAKE EXPERIMENT] "
             f"mode={TERMINAL_BRAKE_MODE} "
             f"fraction={TERMINAL_BRAKE_FRACTION:.2f}"
-        )
-        previous_obstacle_status = None
+        )        
+        obstacle_decision_names = {
+            0: "NOT_EVALUATED",
+            1: "CONTINUE",
+            2: "AVOID",
+            3: "STOP_REQUESTED",
+            4: "PLANNER_ERROR",
+        }
+
+        obstacle_decision_counts = {
+            code: 0 for code in obstacle_decision_names
+        }
+
+        previous_obstacle_decision = None
+
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -723,17 +752,19 @@ def main():
             # Ask the C++ controller what to do
             command = Command()
 
+            obstacle_decision_code = ct.c_int(0)
 
             if OBSTACLE_SHADOW:
                 status = (
-                    library.vlm_carla_control_step_with_obstacles(
+                    library.vlm_carla_control_step_with_obstacle_decision(
                         ct.byref(observation),
                         route,
                         len(reference),
                         ct.byref(config),
                         virtual_obstacles,
                         len(virtual_obstacles),
-                        ct.byref(command)
+                        ct.byref(command),
+                        ct.byref(obstacle_decision_code),
                     )
                 )
             else:
@@ -751,10 +782,12 @@ def main():
                     f"status={status}"
                 )
                 break
+            
             if OBSTACLE_SHADOW:
-                planner_status = command.planner_shadow_status
+                decision = obstacle_decision_code.value
+                obstacle_decision_counts[decision] += 1
 
-                if planner_status != previous_obstacle_status:
+                if decision != previous_obstacle_decision:
                     obstacle = virtual_obstacles[0]
 
                     distance_to_obstacle = math.hypot(
@@ -762,14 +795,22 @@ def main():
                         transform.location.y - obstacle.y_m
                     )
 
-                    print(
-                        f"[OBSTACLE SHADOW] step={step:03d} "
-                        f"status={planner_status} "
-                        f"distance={distance_to_obstacle:.2f}m "
-                        f"selected={command.planner_selected_index}"
+                    selected = (
+                        command.planner_selected_index
+                        if command.planner_shadow_status == 1
+                        else "N/A"
                     )
-            previous_obstacle_status = planner_status
 
+                    print(
+                        f"[OBSTACLE DECISION] "
+                        f"step={step:03d} "
+                        f"decision={obstacle_decision_names[decision]} "
+                        f"planner_status={command.planner_shadow_status} "
+                        f"distance={distance_to_obstacle:.2f}m "
+                        f"selected={selected}"
+                    )
+
+                previous_obstacle_decision = decision
             
             # The C++ metrics and the speed observation
             # now correspond to the SAME simulator frame.
@@ -1315,6 +1356,15 @@ def main():
                 )
 
         final_location = vehicle.get_location()
+        
+        if OBSTACLE_SHADOW:
+            summary = " ".join(
+                f"{name}={obstacle_decision_counts[code]}"
+                for code, name in obstacle_decision_names.items()
+            )
+
+            print(f"[OBSTACLE DECISION METRICS] {summary}")
+
         # P2.3C: Summarize tracking performance.
         if cross_track_errors:
             rmse = math.sqrt(

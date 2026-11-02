@@ -322,6 +322,11 @@ if(BUILD_TESTING)
         ObstacleDecisionInvalid
         ObstacleDecisionPlannerIntegration
 
+        # P2.3D.5B.2 - CARLA obstacle decision shadow
+        BridgeObstacleDecisionNotEvaluated
+        BridgeObstacleDecisionContinue
+        BridgeObstacleDecisionStop
+
     )
     
     
