@@ -1,6 +1,6 @@
 # Architecture — Implemented Classical Planner and Planned VLM Layer
 
-Updated: **2026-10-31**. This is a **C++20 classical motion-planning research prototype** running against CARLA 0.9.16. The VLM-guided behavior layer is not implemented yet.
+Updated: **2026-11-02**. This is a **C++20 classical motion-planning research prototype** running against CARLA 0.9.16. The VLM-guided behavior layer is not implemented yet.
 
 ## Current working CARLA architecture
 
@@ -50,6 +50,10 @@ CARLA simulator state + map-derived 14-waypoint route
 - `adapters/carla/{carla_adapter,carla_bridge}`: conversion from CARLA conventions, C ABI and Ackermann mapping.
 - `scripts/drive_carla_cpp.py`: Python CARLA client, route, observation loop, actuator calls and diagnostics.
 - Latest **local** scoring exercise introduces `steering_change_weight` and `steering_reference_rad`. Confirm those changes are in GitHub main before considering them remotely implemented.
+
+## Demo-first VLM layer — active next work (not yet implemented)
+
+**Scope freeze:** P2.3 CARLA route/stop baseline is good enough to advance to VLM integration; advanced avoidance and planner longitudinal takeover are deferred. The November 2–15 plan in [MVP_14_DAY_PLAN.md](MVP_14_DAY_PLAN.md) requires two observable behaviors, `KEEP_LANE` and `STOP`, selected from **real camera observations and a genuine pretrained VLM**. Retain the current controller behind a typed, freshness-checked proposal + deterministic stop guard. A simulated physical obstacle must be visible in RGB; the previous virtual stop-risk obstacle is shadow-only and not a perception input. Sequential/paused inference is permitted if accurately described. No unvalidated VLM text may control actuators.
 
 ## Future VLM-guided architecture (not implemented)
 
