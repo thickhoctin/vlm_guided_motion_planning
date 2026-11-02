@@ -1,6 +1,10 @@
 # Research Evaluation — Early Evidence and Future Protocol
 
-Updated: **2026-10-31**. The current system is a **sampled classical C++ planner**, not a VLM reasoning system. Early CARLA drive traces exist; no scientific multi-scenario study or VLM benchmark has yet been completed.
+Updated: **2026-11-02**. The current system is a **sampled classical C++ planner**, not a VLM reasoning system. Early CARLA drive traces exist; no scientific multi-scenario study or VLM benchmark has yet been completed.
+
+## November 2–15 MVP evaluation override
+
+See [MVP_14_DAY_PLAN.md](MVP_14_DAY_PLAN.md). Before any large study, first show **real image → real pretrained VLM → validated `KEEP_LANE` / `STOP` → CARLA behavior**, comparing clear and visibly blocked routes. Save input image, model prompt/response, parsed action, rejection/fallback reason, sim commands, trajectory/stop outcome and measured inference latency. Aim for three repeats per scenario if time permits; never treat these as statistical proof or claim real-time operation if frames were captured and processed sequentially. **November 2 virtual-obstacle stop-risk log:** 1.70 s lead between BRAKE_REQUIRED and STOP_REQUESTED, stable stop, `AVOID=0`, no planner steering in that shadow run; six severe acceleration and nine unexpected throttle events remain. The test count for this latest run is not in the log. Full dynamic scenarios, learned waypoint benchmarks and broad ablations stay deferred.
 
 ## Research questions
 
