@@ -6,9 +6,12 @@ import re
 import torch   
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForMultimodalLM
+import os
 
-
-MODEL_ID = "Qwen/Qwen3.5-2B"
+MODEL_ID = os.environ.get(
+    "VLM_MODEL_ID",
+    "Qwen/Qwen3.5-2B"
+)
 
 PROMPT = """
 You are analyzing one image from a forward-facing

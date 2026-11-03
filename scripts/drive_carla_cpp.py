@@ -15,7 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
 
 DT = 0.05
-SIMULATION_STEPS = 500
+SIMULATION_STEPS = int(
+    os.environ.get("SIMULATION_STEPS", "500")
+)
+EXTENDED_ROUTE_M = float(
+    os.environ.get("EXTENDED_ROUTE_M", "0")
+)
 TARGET_SPEED_MPS = 2.5
 STOP_BUFFER_M = 5.0
 APPROACH_DECEL_MPS2 = 0.7
@@ -220,35 +225,60 @@ def next_stop_streak(
 
     return 0
 
+def route_length_m(reference):
+    return sum(
+        math.hypot(
+            b[0] - a[0],
+            b[1] - a[1],
+        )
+        for a, b in zip(reference, reference[1:])
+    )
 
-def build_reference(start, speed_mps):
-    """Build a short lane-following reference, avoiding junctions."""
+def build_reference(start, speed_mps, distance_m=50.0, allow_junctions=False):
+    """Build a Carla lane-following reference"""
     location = start.transform.location
-
     route = [
         (location.x, location.y, speed_mps)
     ]
     current = start
 
-    for i in range(25):
-        next_waypoints = current.next(2.0)
+    for _ in range(math.ceil(distance_m/ 2.0)):
+        
+        successors = current.next(2.0)
 
-        if len(next_waypoints) != 1:
+        if not successors:
             break
+        if not allow_junctions:
+            if len(successors) != 1:
+                break
+            next_wp = successors[0]
+            if next_wp.is_junction:
+                break
+        else:
+            # Experimental junction policy:
+            # choose the road continuation with the
+            # smallest heading change.
+            current_yaw = current.transform.rotation.yaw
+            def heading_change(wp):
+                next_yaw = wp.transform.rotation.yaw
+                difference = (
+                    (next_yaw - current_yaw + 180.0) % 360
+                ) - 180.0
+                return abs(difference)
+            next_wp = min(successors, key=heading_change,)
+            # Reject a sharp reversal or unexpected turn.
+            if heading_change(next_wp) > 65.0:
+                break
 
-        next_wp = next_waypoints[0]
-
-        if next_wp.is_junction:
-            print(f"Junction detected at iteration {i}")
-            print(f"Next waypoint {len(next_waypoints)}")
-            break
-
-        current = next_wp
-        location = current.transform.location
-
-        route.append(
-            (location.x, location.y, speed_mps)
+        location = next_wp.transform.location
+        segment_m = math.hypot(
+            location.x - route[-1][0],
+            location.y - route[-1][-1],
         )
+        if not 0.5 <= segment_m <= 5.0:
+            break
+        route.append((location.x, location.y, speed_mps))
+        current = next_wp
 
     return route
 
@@ -657,11 +687,19 @@ def main():
                 continue
 
             proposed_route = build_reference(
-                start_wp, TARGET_SPEED_MPS
+                start_wp, TARGET_SPEED_MPS, distance_m=(
+                    EXTENDED_ROUTE_M if EXTENDED_ROUTE_M > 0 else 50.0
+                ),
+                allow_junctions=EXTENDED_ROUTE_M > 0,
             )
-
+            # if has less than 12 waypoint
             if len(proposed_route) < 12:
                 continue
+            # check if the route pass the route test
+            if EXTENDED_ROUTE_M > 0:
+                planned_m = route_length_m(proposed_route)
+                if planned_m < EXTENDED_ROUTE_M - 2.5:
+                    continue
 
             vehicle = world.try_spawn_actor(
                 blueprint, spawn
@@ -951,6 +989,7 @@ def main():
         first_brake_required_step = None
         first_planner_stop_step = None
 
+        distance_traveled_m = 0.0
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -968,7 +1007,11 @@ def main():
                 )
 
                 world.tick()
-
+                new_location = vehicle.get_location()
+                distance_traveled_m += math.hypot(
+                    new_location.x - transform.location.x,
+                    new_location.y - transform.location.y,
+                )
                 v = vehicle.get_velocity()
                 speed_hold = math.hypot(v.x, v.y)
 
@@ -1860,7 +1903,11 @@ def main():
                 f"{min_measured_accel:+.3f} to "
                 f"{max_measured_accel:+.3f} m/s^2"
             )
-
+        print(
+            f"[ROUTE METRICS] "
+            f"distance_traveled={distance_traveled_m:.2f}m "
+            f"planned_length={route_length_m(reference):.2f}m"
+        )
 
         # Existing code continues here.
         final_location = vehicle.get_location()
