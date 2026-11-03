@@ -21,7 +21,6 @@ SIMULATION_STEPS = int(
 EXTENDED_ROUTE_M = float(
     os.environ.get("EXTENDED_ROUTE_M", "0")
 )
-TARGET_SPEED_MPS = 2.5
 STOP_BUFFER_M = 5.0
 APPROACH_DECEL_MPS2 = 0.7
 # STOPPED_SPEED_MPS = 0.15
@@ -66,6 +65,12 @@ VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
 DEMO_OBSTACLE_INDEX = 6 # 12m ahead
 DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
+MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
+TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
+
+TARGET_SPEED_MPS = float(
+    os.environ.get("TARGET_SPEED_MPS", "2.5")
+)
 
 
 class Observation(ct.Structure):
@@ -273,7 +278,7 @@ def build_reference(start, speed_mps, distance_m=50.0, allow_junctions=False):
         location = next_wp.transform.location
         segment_m = math.hypot(
             location.x - route[-1][0],
-            location.y - route[-1][-1],
+            location.y - route[-1][1],
         )
         if not 0.5 <= segment_m <= 5.0:
             break
@@ -281,6 +286,135 @@ def build_reference(start, speed_mps, distance_m=50.0, allow_junctions=False):
         current = next_wp
 
     return route
+
+
+def find_turn_demo_route(map_obj, speed_mps, direction):
+    """Find a CARLA route containing exactly one junction turn."""
+    import networkx as nx
+    from agents.navigation.global_route_planner import GlobalRoutePlanner
+    from agents.navigation.local_planner import RoadOption
+
+    if direction not in {"LEFT", "RIGHT"}:
+        raise ValueError("TURN_DEMO must be LEFT or RIGHT")
+
+    wanted = (
+        RoadOption.LEFT if direction == "LEFT"
+        else RoadOption.RIGHT
+    )
+    opposite = (
+        RoadOption.RIGHT if direction == "LEFT"
+        else RoadOption.LEFT
+    )
+
+    planner = GlobalRoutePlanner(map_obj, 2.0)
+    spawns = map_obj.get_spawn_points()
+
+    for origin in spawns:
+        for destination in spawns:
+            direct_m = origin.location.distance(
+                destination.location
+            )
+
+            if not 40.0 <= direct_m <= 130.0:
+                continue
+
+            try:
+                trace = planner.trace_route(
+                    origin.location,
+                    destination.location,
+                )
+            except (nx.NetworkXNoPath, KeyError, IndexError):
+                continue
+
+            if len(trace) < 30:
+                continue
+
+            options = [option for _, option in trace]
+
+            if wanted not in options or opposite in options:
+                continue
+
+            if any(
+                option in (
+                    RoadOption.CHANGELANELEFT,
+                    RoadOption.CHANGELANERIGHT,
+                )
+                for option in options
+            ):
+                continue
+
+            # Exactly one physical junction on the route.
+            junction_ids = {
+                wp.get_junction().id
+                for wp, _ in trace
+                if wp.is_junction
+            }
+
+            if len(junction_ids) != 1:
+                continue
+
+            turn_indices = [
+                i for i, option in enumerate(options)
+                if option == wanted
+            ]
+
+            # Leave room before and after the turn.
+            if (
+                min(turn_indices) < 10
+                or max(turn_indices) >= len(trace) - 10
+            ):
+                continue
+
+            reference = []
+
+            for wp, _ in trace:
+                loc = wp.transform.location
+                point = (loc.x, loc.y, speed_mps)
+
+                if reference:
+                    gap = math.hypot(
+                        point[0] - reference[-1][0],
+                        point[1] - reference[-1][1],
+                    )
+
+                    if gap < 0.1:
+                        continue
+
+                reference.append(point)
+
+            gaps = [
+                math.hypot(
+                    b[0] - a[0],
+                    b[1] - a[1],
+                )
+                for a, b in zip(
+                    reference, reference[1:]
+                )
+            ]
+
+            if not gaps or max(gaps) > 5.0:
+                continue
+
+            length_m = route_length_m(reference)
+
+            if not 65.0 <= length_m <= 150.0:
+                continue
+
+            print(
+                f"[TURN ROUTE] direction={direction} "
+                f"length={length_m:.1f}m "
+                f"waypoints={len(reference)} "
+                f"junction_id={next(iter(junction_ids))}"
+            )
+
+            return origin, reference, trace
+
+    raise RuntimeError(
+        f"No suitable {direction} turn route found. "
+        "Try the opposite direction or relax the "
+        "route-length filters."
+    )
+
 
 def connect_or_launch_carla():
     host = os.environ.get("CARLA_HOST", "127.0.0.1")
@@ -675,39 +809,96 @@ def main():
         map_obj = world.get_map()
 
         reference = None
-
-        for spawn in map_obj.get_spawn_points():
-            start_wp = map_obj.get_waypoint(
-                spawn.location,
-                project_to_road=True,
-                lane_type=carla.LaneType.Driving
+        turn_trace  = None
+        if TURN_DEMO:
+            spawn, proposed_route, turn_trace = find_turn_demo_route(
+                map_obj,
+                TARGET_SPEED_MPS,
+                TURN_DEMO,
             )
-
-            if start_wp is None:
-                continue
-
-            proposed_route = build_reference(
-                start_wp, TARGET_SPEED_MPS, distance_m=(
-                    EXTENDED_ROUTE_M if EXTENDED_ROUTE_M > 0 else 50.0
-                ),
-                allow_junctions=EXTENDED_ROUTE_M > 0,
-            )
-            # if has less than 12 waypoint
-            if len(proposed_route) < 12:
-                continue
-            # check if the route pass the route test
-            if EXTENDED_ROUTE_M > 0:
-                planned_m = route_length_m(proposed_route)
-                if planned_m < EXTENDED_ROUTE_M - 2.5:
-                    continue
 
             vehicle = world.try_spawn_actor(
-                blueprint, spawn
+                blueprint,
+                spawn,
             )
 
-            if vehicle is not None:
-                reference = proposed_route
-                break
+            if vehicle is None:
+                raise RuntimeError(
+                    "Selected turn-route spawn point is occupied"
+                )
+
+            reference = proposed_route
+        else:
+            for spawn in map_obj.get_spawn_points():
+                start_wp = map_obj.get_waypoint(
+                    spawn.location,
+                    project_to_road=True,
+                    lane_type=carla.LaneType.Driving
+                )
+
+                if start_wp is None:
+                    continue
+
+                proposed_route = build_reference(
+                    start_wp, TARGET_SPEED_MPS, distance_m=(
+                        EXTENDED_ROUTE_M if EXTENDED_ROUTE_M > 0 else 50.0
+                    ),
+                    allow_junctions=EXTENDED_ROUTE_M > 0,
+                )
+                # if has less than 12 waypoint
+                if len(proposed_route) < 12:
+                    continue
+                # check if the route pass the route test
+                if EXTENDED_ROUTE_M > 0:
+                    planned_m = route_length_m(proposed_route)
+                    if planned_m < EXTENDED_ROUTE_M - 2.5:
+                        continue
+
+                vehicle = world.try_spawn_actor(
+                    blueprint, spawn
+                )
+
+                if vehicle is not None:
+                    reference = proposed_route
+                    break
+                if EXTENDED_ROUTE_M > 0:
+                    z = vehicle.get_location().z + 0.3
+
+                    for a, b in zip(reference, reference[1:]):
+                        world.debug.draw_line(
+                            carla.Location(x=a[0], y=a[1], z=z),
+                            carla.Location(x=b[0], y=b[1], z=z),
+                            thickness=0.08,
+                            color=carla.Color(r=0, g=255, b=0),
+                            life_time=400.0,
+                        )
+                # Audit the selected route before starting the drive.
+                junction_ids = set()
+
+                for x, y, _ in reference:
+                    wp = map_obj.get_waypoint(
+                        carla.Location(
+                            x=x,
+                            y=y,
+                            z=vehicle.get_location().z,
+                        ),
+                        project_to_road=True,
+                        lane_type=carla.LaneType.Driving,
+                    )
+
+                    if wp is not None and wp.is_junction:
+                        junction = wp.get_junction()
+                        if junction is not None:
+                            junction_ids.add(junction.id)
+
+                print(
+                    "\n"
+                    f"[ROUTE AUDIT] "
+                    f"length={route_length_m(reference):.1f}m "
+                    f"junctions={len(junction_ids)} "
+                    f"junction_ids={sorted(junction_ids)}"
+                )
+
 
         if vehicle is None:
             raise RuntimeError(
@@ -990,6 +1181,22 @@ def main():
         first_planner_stop_step = None
 
         distance_traveled_m = 0.0
+        if turn_trace is not None:
+            for (a, _), (b, _) in zip(
+                turn_trace, turn_trace[1:]
+            ):
+                p1 = a.transform.location + carla.Location(z=0.3)
+                p2 = b.transform.location + carla.Location(z=0.3)
+
+                world.debug.draw_line(
+                    p1,
+                    p2,
+                    thickness=0.10,
+                    color=carla.Color(r=0, g=255, b=0),
+                    life_time=180.0,
+                )
+
+            print("[TURN ROUTE] Green route drawn in CARLA")
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -1007,11 +1214,7 @@ def main():
                 )
 
                 world.tick()
-                new_location = vehicle.get_location()
-                distance_traveled_m += math.hypot(
-                    new_location.x - transform.location.x,
-                    new_location.y - transform.location.y,
-                )
+                
                 v = vehicle.get_velocity()
                 speed_hold = math.hypot(v.x, v.y)
 
@@ -1151,8 +1354,32 @@ def main():
                     f"Controller stopped at step {step}, "
                     f"status={status}"
                 )
+                break            
+            # Emergency guard for experimental long routes.
+            cte = command.cross_track_error_m
+
+            if (
+                not math.isfinite(cte)
+                or abs(cte) > MAX_CTE_M
+            ):
+                print(
+                    f"[OFF_ROUTE_ABORT] step={step} "
+                    f"cte={cte:.3f}m "
+                    f"limit={MAX_CTE_M:.3f}m "
+                    f"x={transform.location.x:.2f} "
+                    f"y={transform.location.y:.2f}"
+                )
+
+                vehicle.apply_control(
+                    carla.VehicleControl(
+                        throttle=0.0,
+                        brake=1.0,
+                    )
+                )
+
+                world.tick()
                 break
-            
+
             if OBSTACLE_SHADOW:
                 decision = obstacle_decision_code.value
                 obstacle_decision_counts[decision] += 1
@@ -1601,6 +1828,11 @@ def main():
             # P2.3C: Pace simulation for visual inspection.
             # Simulation time stays fixed at DT = 0.05 s.
             update_spectator(world, vehicle)
+            new_location = vehicle.get_location()
+            distance_traveled_m += math.hypot(
+                new_location.x - transform.location.x,
+                new_location.y - transform.location.y,
+            )
             target_wall_time = (
                 drive_start_wall
                 + (step + 1) * DT / PLAYBACK_SPEED
@@ -1695,7 +1927,7 @@ def main():
                 )
             )
 
-            if report_longitudinal or not VLM_ONESHOT:
+            if report_longitudinal and LOG_VERBOSE:
                 label = (
                     "ANOMALY" if severe_accel or unexpected_throttle
                     else "APPROACH"
