@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import json
 
 import carla
 
@@ -53,6 +54,10 @@ LOG_VERBOSE = (
     os.environ.get("CARLA_LOG_LEVEL", "compact")
     == "verbose"
 )
+VLM_DECISION_PATH = os.environ.get("VLM_DECISION_PATH")
+CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
+DEMO_OBSTACLE_INDEX = 6 # 12m ahead
+DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
 
 
 class Observation(ct.Structure):
@@ -167,6 +172,28 @@ def should_capture_stop(
             <= STOP_ERROR_TOLERANCE_M
         and 0.0 <= target_speed_mps <= 0.5
     )
+
+def load_vlm_maneuver(path: str) -> str:
+    """Load a recorded VLM decision; fail closed."""
+
+    try:
+        record = json.loads(
+            Path(path).read_text(encoding="utf-8")
+        )
+        decision = record["decision"]
+
+        if decision["valid"] is not True:
+            return "STOP"
+
+        maneuver = decision["maneuver"]
+
+        if maneuver not in {"KEEP_LANE", "STOP"}:
+            return "STOP"
+
+        return maneuver
+
+    except (OSError, ValueError, KeyError, TypeError):
+        return "STOP"
 
 # Stable stop counter
 def next_stop_streak(
@@ -303,8 +330,60 @@ def should_start_terminal_brake(
     return (vehicle_moved 
             and target_speed_mps <= STOP_STABLE_SPEED_MPS 
             and remaining_m <= STOP_BUFFER_M + 1.5)
-        
+
+# Demo route selection
+def select_demo_route(
+    reference: list,
+    maneuver: str,
+    obstacle_present: bool,
+) -> tuple[list, str]:
+    """Select a route for the recorded-decision demo."""
+
+    if len(reference) < 12:
+        raise ValueError("Route too short for demo")
+
+    if maneuver not in {"KEEP_LANE", "STOP"}:
+        raise ValueError("Unknown maneuver")
+
+    if obstacle_present:
+        # Simulator-ground-truth safety override:
+        # never continue toward the known parked actor.
+        if maneuver == "KEEP_LANE":
+            return (
+                reference[:DEMO_STOP_ENDPOINT_INDEX + 1],
+                "ORACLE_OBSTACLE_GUARD",
+            )
+
+    if maneuver == "STOP":
+        return (
+            reference[:DEMO_STOP_ENDPOINT_INDEX + 1],
+            "VLM_STOP",
+        )
+
+    return reference, "VLM_KEEP_LANE"
+       
 def main():
+    demo_enabled = bool(VLM_DECISION_PATH)
+    vlm_maneuver = "KEEP_LAND"
+    if demo_enabled:
+        if CARLA_SCENE not in {"clear","blocked"}:
+            raise ValueError("Invalid demo scene")
+        if PLANNER_MODE != 0 or OBSTACLE_SHADOW:
+            raise ValueError("Use PLANNER_MODE = 0 or OBSTACLE_SHADOW=0")
+        decision_path = Path(VLM_DECISION_PATH)
+        record = json.loads(decision_path.read_text())
+
+        expected_image = f'{CARLA_SCENE}_rgb,png'
+        if(Path(record["image"]).name != expected_image):
+            raise ValueError("Decision image/scenario mismatch")
+        vlm_maneuver = load_vlm_maneuver(VLM_DECISION_PATH)
+        print(
+        f"[VLM REPLAY] scene={CARLA_SCENE} "
+        f"maneuver={vlm_maneuver} "
+        f"valid={record['decision']['valid']}"
+        )
+
+
     if TERMINAL_BRAKE_MODE not in {
         "ackermann", "direct_terminal"
     }:
@@ -426,6 +505,7 @@ def main():
     original_settings = world.get_settings()
     vehicle = None
     settings_changed = False
+    obstacle = None
 
     try:
         settings = world.get_settings()
@@ -491,6 +571,41 @@ def main():
             f"accel_policy={ACKERMANN_ACCEL_POLICY}"
         )
         world.tick()
+        if demo_enabled:
+            if CARLA_SCENE == "blocked":
+                obstacle_x, obstacle_y, _ = reference[DEMO_OBSTACLE_INDEX]
+                obstacle_wp = map_obj.get_waypoint(
+                    carla.Location(
+                        x=obstacle_x,
+                        y=obstacle_y,
+                        z=vehicle.get_location().z,
+                    ),
+                    project_to_road=True,
+                    lane_type=carla.LaneType.Driving,
+                )
+                if obstacle_wp is None:
+                    raise RuntimeError("No obstacle waypoint")
+                obstacle_transform = obstacle_wp.transform
+                obstacle_transform.location.z += 0.15
+                obstacle = world.try_spawn_actor(
+                    blueprint,
+                    obstacle_transform
+                )
+                if obstacle is None:
+                    raise RuntimeError("Obstacle spawn failed")
+                obstacle.set_simulate_physics(False)
+                print("[DEMO] Physical obstacle:", obstacle.id)
+
+            reference, decision_source = select_demo_route(
+                reference,
+                vlm_maneuver,
+                obstacle is not None,
+            )
+
+            print(
+                f"[DEMO] source={decision_source} "
+                f"route_waypoints={len(reference)}"
+            )
 
         RouteArray = Waypoint * len(reference)
         route = RouteArray(
@@ -1638,6 +1753,8 @@ def main():
 
         if settings_changed:
             world.apply_settings(original_settings)
+        if obstacle is not None:
+            obstacle.destroy()
 
         print("Vehicle cleaned up; world settings restored.")
 

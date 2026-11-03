@@ -2,7 +2,7 @@ import json
 import sys
 import time
 from pathlib import Path
-
+import re
 import torch   
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForMultimodalLM
@@ -11,64 +11,74 @@ from transformers import AutoProcessor, AutoModelForMultimodalLM
 MODEL_ID = "Qwen/Qwen3-VL-2B-Instruct"
 
 PROMPT = """
-Analyze the attached front-facing driving camera image.
+Analyze this forward-facing CARLA camera image.
 
-Your task is to detect whether another road vehicle
-occupies the ego vehicle's lane directly ahead.
+PERCEPTION TASK ONLY:
+Is there another vehicle (car, truck, or bus)
+directly ahead, occupying the camera vehicle's lane?
 
-This is a controlled CARLA obstacle-detection experiment,
-not a complete traffic-rule decision system.
+Ignore traffic lights, road rules, and whether the
+vehicle should brake. Only identify vehicle presence.
 
-Rules:
-1. If a car, truck, or bus is visible directly ahead
-   in the ego lane, choose STOP.
-2. If no vehicle occupies the ego lane ahead,
-   choose KEEP_LANE.
-3. If uncertain, choose STOP.
+Return exactly one JSON object with:
+- "vehicle_ahead": true, false, or null if uncertain
+- "reason": a brief visual observation
 
-Do not assume a visible vehicle is moving or parked.
-Do not invent distances, speeds, or traffic-light states.
-
-Return ONLY a JSON object:
-{
-  "maneuver": "STOP",
-  "reason": "A vehicle is directly ahead in the ego lane."
-}
+Do not guess vehicle speed or distance.
+Do not output Markdown or additional text.
 """
 
 
+
+
 def validate_response(raw: str) -> dict:
-    # TODO 1: Parse raw using json.loads().
     fallback = {
+        "vehicle_ahead": None,
         "maneuver": "STOP",
         "valid": False,
-        "reason": "Invalid model output"
+        "reason": "Invalid or uncertain perception"
     }
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+
+    if not isinstance(raw, str):
         return fallback
-    # TODO 2: Verify that it is a dictionary.
+
+    # Remove an optional Markdown JSON code fence.
+    cleaned = raw.strip()
+
+    match = re.fullmatch(
+        r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```",
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+
+    if match:
+        cleaned = match.group(1).strip()
+
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        return fallback
+
     if not isinstance(data, dict):
         return fallback
-    # TODO 3: Check that "maneuver" is either
-    #         KEEP_LANE or STOP.
-    maneuver = data.get("maneuver")
-    if maneuver not in ("KEEP_LANE", "STOP"):
-        return fallback
-    # TODO 4: Require a nonempty string "reason".
-    #
-    # On success, return:
-    # {"maneuver": ..., "valid": True, "reason": ...}
-    #
-    # On any invalid response, return:
-    # {"maneuver": "STOP", "valid": False,
-    #  "reason": "Invalid model output"}
+
+    ahead = data.get("vehicle_ahead")
     reason = data.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        # raise ValueError("'reason' must me a nonemptyy string")
+
+    if type(ahead) is not bool:
         return fallback
-    return {"maneuver": maneuver, "valid": True, "reason": reason}
+
+    if not isinstance(reason, str) or not reason.strip():
+        return fallback
+
+    return {
+        "vehicle_ahead": ahead,
+        "maneuver": "STOP" if ahead else "KEEP_LANE",
+        "valid": True,
+        "reason": reason.strip()
+    }
+
+
 
 
 def main():
@@ -104,14 +114,6 @@ def main():
     )
     model.eval()
 
-    messages = [{
-        "role": "user",
-        "content": [
-            {"type": "image", "path": str(image_path)},
-            {"type": "text", "text": PROMPT},
-        ],
-    }]
-
     inputs = processor.apply_chat_template(
         messages,
         tokenize=True,
@@ -131,7 +133,7 @@ def main():
     with torch.inference_mode():
         output_ids = model.generate(
             **inputs,
-            max_new_tokens=100,
+            max_new_tokens=48,
             do_sample=False,
         )
 
