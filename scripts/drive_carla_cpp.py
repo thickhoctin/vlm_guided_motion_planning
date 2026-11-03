@@ -1181,6 +1181,7 @@ def main():
         first_planner_stop_step = None
 
         distance_traveled_m = 0.0
+        route_progress_idx = 0
         if turn_trace is not None:
             for (a, _), (b, _) in zip(
                 turn_trace, turn_trace[1:]
@@ -1192,14 +1193,56 @@ def main():
                     p1,
                     p2,
                     thickness=0.10,
-                    color=carla.Color(r=0, g=255, b=0),
+                    color=carla.Color(r=40, g=140, b=85),
                     life_time=180.0,
                 )
 
             print("[TURN ROUTE] Green route drawn in CARLA")
+        
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
+            
+            # Maintain monotonic progress through a turning route.
+            if TURN_DEMO:
+                last_candidate = min(
+                    len(reference),
+                    route_progress_idx + 5,
+                )
+
+                nearest_idx = min(
+                    range(route_progress_idx, last_candidate),
+                    key=lambda i: (
+                        (reference[i][0] - transform.location.x) ** 2
+                        + (reference[i][1] - transform.location.y) ** 2
+                    ),
+                )
+
+                route_progress_idx = nearest_idx
+
+                # Keep one previous waypoint and all future waypoints.
+                window_start = min(
+                    max(0, route_progress_idx - 1),
+                    len(reference) - 2,
+                )
+
+                active_reference = reference[window_start:]
+
+                ActiveRouteArray = Waypoint * len(active_reference)
+                active_route = ActiveRouteArray(
+                    *(Waypoint(*point) for point in active_reference)
+                )
+
+                if step % 100 == 0:
+                    print(
+                        f"[ROUTE PROGRESS] step={step} "
+                        f"index={route_progress_idx} "
+                        f"window_start={window_start}"
+                    )
+            else:
+                active_reference = reference
+                active_route = route
+
             
             if stop_captured:
                 # Once captured, never return to the
@@ -1329,8 +1372,8 @@ def main():
                 status = (
                     library.vlm_carla_control_step_with_obstacle_decision_and_risk(
                         ct.byref(observation),
-                        route,
-                        len(reference),
+                        active_route,
+                        len(active_reference),
                         ct.byref(config),
                         virtual_obstacles,
                         len(virtual_obstacles),
@@ -1342,8 +1385,8 @@ def main():
             else:
                 status = library.vlm_carla_control_step(
                     ct.byref(observation),
-                    route,
-                    len(reference),
+                    active_route,
+                    len(active_reference),
                     ct.byref(config),
                     ct.byref(command)
                 )
