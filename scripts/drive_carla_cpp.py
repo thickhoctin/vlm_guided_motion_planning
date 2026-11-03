@@ -6,8 +6,9 @@ from pathlib import Path
 import subprocess
 import time
 import json
-
+import sys
 import carla
+from queue import Queue, Empty
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,8 @@ LOG_VERBOSE = (
     == "verbose"
 )
 VLM_DECISION_PATH = os.environ.get("VLM_DECISION_PATH")
+# Capture a fresh imag, run Qwen, then drive
+VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
 DEMO_OBSTACLE_INDEX = 6 # 12m ahead
 DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
@@ -361,27 +364,141 @@ def select_demo_route(
         )
 
     return reference, "VLM_KEEP_LANE"
-       
-def main():
-    demo_enabled = bool(VLM_DECISION_PATH)
-    vlm_maneuver = "KEEP_LAND"
-    if demo_enabled:
-        if CARLA_SCENE not in {"clear","blocked"}:
-            raise ValueError("Invalid demo scene")
-        if PLANNER_MODE != 0 or OBSTACLE_SHADOW:
-            raise ValueError("Use PLANNER_MODE = 0 or OBSTACLE_SHADOW=0")
-        decision_path = Path(VLM_DECISION_PATH)
-        record = json.loads(decision_path.read_text())
 
-        expected_image = f'{CARLA_SCENE}_rgb,png'
-        if(Path(record["image"]).name != expected_image):
-            raise ValueError("Decision image/scenario mismatch")
-        vlm_maneuver = load_vlm_maneuver(VLM_DECISION_PATH)
-        print(
-        f"[VLM REPLAY] scene={CARLA_SCENE} "
-        f"maneuver={vlm_maneuver} "
-        f"valid={record['decision']['valid']}"
+
+def longitudinal_body_gap_m(ego, obstacle) -> float:
+    """Approximate front-to-rear gap along ego's heading.
+
+    Intended for our straight-lane CARLA demo.
+    """
+    ego_transform = ego.get_transform()
+    obstacle_transform = obstacle.get_transform()
+
+    forward = ego_transform.get_forward_vector()
+
+    ego_vertices = ego.bounding_box.get_world_vertices(
+        ego_transform
+    )
+    obstacle_vertices = (
+        obstacle.bounding_box.get_world_vertices(
+            obstacle_transform
         )
+    )
+
+    def project(point):
+        return point.x * forward.x + point.y * forward.y
+
+    ego_front = max(project(v) for v in ego_vertices)
+    obstacle_rear = min(
+        project(v) for v in obstacle_vertices
+    )
+
+    return obstacle_rear - ego_front
+
+
+def capture_demo_frame(world, ego, output_path: Path) -> int:
+    """Capture one RGB frame from this CARLA simulation."""
+
+    camera_bp = world.get_blueprint_library().find(
+        "sensor.camera.rgb"
+    )
+    camera_bp.set_attribute("image_size_x", "640")
+    camera_bp.set_attribute("image_size_y", "360")
+    camera_bp.set_attribute("fov", "90")
+    camera_bp.set_attribute("sensor_tick", "0.0")
+
+    camera_pose = carla.Transform(
+        carla.Location(x=1.5, y=0.0, z=2.4),
+        carla.Rotation(pitch=-10.0),
+    )
+
+    camera = None
+    frames = Queue()
+
+    try:
+        camera = world.spawn_actor(
+            camera_bp, camera_pose, attach_to=ego
+        )
+        camera.listen(frames.put)
+
+        # Advance exactly one synchronized simulation frame.
+        expected_frame = world.tick()
+
+        deadline = time.monotonic() + 20.0
+
+        while time.monotonic() < deadline:
+            try:
+                image = frames.get(
+                    timeout=max(0.01, deadline - time.monotonic())
+                )
+            except Empty:
+                break
+
+            if image.frame != expected_frame:
+                continue
+
+            output_path.parent.mkdir(
+                parents=True, exist_ok=True
+            )
+            image.save_to_disk(str(output_path))
+
+            print(
+                f"[CAMERA] frame={image.frame} "
+                f"image={output_path}"
+            )
+
+            return image.frame
+
+        raise TimeoutError(
+            f"No RGB image for frame {expected_frame}"
+        )
+
+    finally:
+        if camera is not None:
+            camera.stop()
+            camera.destroy()
+
+
+def main():
+    demo_enabled = VLM_ONESHOT or bool(VLM_DECISION_PATH)
+    vlm_maneuver = None
+
+    if VLM_ONESHOT and VLM_DECISION_PATH:
+        raise ValueError(
+            "Choose either VLM_ONESHOT or VLM_DECISION_PATH"
+        )
+
+    if demo_enabled:
+        if CARLA_SCENE not in {"clear", "blocked"}:
+            raise ValueError("Invalid demo scene")
+
+        if PLANNER_MODE != 0 or OBSTACLE_SHADOW:
+            raise ValueError(
+                "Demo requires PLANNER_MODE=0, "
+                "OBSTACLE_SHADOW=0"
+            )
+
+        if not VLM_ONESHOT:
+            record = json.loads(
+                Path(VLM_DECISION_PATH).read_text()
+            )
+
+            expected = f"{CARLA_SCENE}_rgb.png"
+
+            if Path(record["image"]).name != expected:
+                raise ValueError(
+                    "Decision image/scenario mismatch"
+                )
+
+            vlm_maneuver = load_vlm_maneuver(
+                VLM_DECISION_PATH
+            )
+
+            print(
+                f"[VLM REPLAY] scene={CARLA_SCENE} "
+                f"maneuver={vlm_maneuver}"
+            )
+
 
 
     if TERMINAL_BRAKE_MODE not in {
@@ -488,8 +605,13 @@ def main():
     world = client.load_world(
         "Town01_Opt",
         reset_settings=True,
-        map_layers=carla.MapLayer.NONE
+        map_layers=carla.MapLayer(
+            carla.MapLayer.Buildings
+            | carla.MapLayer.StreetLights
+        ),
     )
+    if demo_enabled:
+        world.set_weather(carla.WeatherParameters.ClearNoon)
 
     if world.get_settings().synchronous_mode:
         raise RuntimeError(
@@ -595,7 +717,51 @@ def main():
                     raise RuntimeError("Obstacle spawn failed")
                 obstacle.set_simulate_physics(False)
                 print("[DEMO] Physical obstacle:", obstacle.id)
+            if VLM_ONESHOT:
+                image_path = (ROOT / "outputs" / "carla" / f"p224_{CARLA_SCENE}_rgb.png")
+                frame_id = capture_demo_frame(world, vehicle, image_path)
+                result_path = (ROOT / "outputs" / "vlm" / f"{image_path.stem}_decision.json")
 
+                # prevent using old result
+                result_path.unlink(missing_ok=True)
+                print(
+                    f"[VLM CHECKPOINT] frame={frame_id} "
+                    "simulation advancement paused"
+                )
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-u",
+                        str(ROOT / "scripts" / "vlm_decision.py"),
+                        str(image_path)
+                    ],
+                    cwd=ROOT,
+                    check=True,
+                    timeout=120,
+                )
+                if not result_path.is_file():
+                    raise RuntimeError("VLM result file was not created")
+                record = json.loads(result_path.read_text(encoding="utf-8"))
+                # check if correct reference image
+                if Path(record["image"]).resolve() != image_path.resolve():
+                    raise RuntimeError( "VLM result references the wrong image")
+                decision = record["decision"]
+                if decision.get("valid") is not True:
+                    raise RuntimeError("Invalid VLM output; aborting driving")
+                ahead = decision.get("vehicle_ahead")
+                if type(ahead) is not bool:
+                    raise RuntimeError("Invalid vehicle_ahead field")
+                expected_maneuver =("STOP" if ahead else "KEEP_LANE")
+                # Check if the same maneuver
+                if decision.get("maneuver" != expected_maneuver):
+                    raise RuntimeError("Contradictory VLM decision")
+                vlm_maneuver = load_vlm_maneuver(str(result_path))
+                print(
+                    f"[VLM CHECKPOINT] "
+                    f"frame={frame_id} "
+                    f"maneuver={vlm_maneuver} "
+                    f"inference={record['generation_seconds']}s"
+                )
             reference, decision_source = select_demo_route(
                 reference,
                 vlm_maneuver,
@@ -1485,7 +1651,7 @@ def main():
                 )
             )
 
-            if report_longitudinal:
+            if report_longitudinal or not VLM_ONESHOT:
                 label = (
                     "ANOMALY" if severe_accel or unexpected_throttle
                     else "APPROACH"
@@ -1730,6 +1896,15 @@ def main():
 
 
         print(f"Vehicle displacement: {displacement:.2f} m")
+        if obstacle is not None:
+            gap = longitudinal_body_gap_m(
+                vehicle, obstacle
+            )
+
+            print(
+                f"[OBSTACLE CLEARANCE] "
+                f"longitudinal_gap={gap:.3f}m"
+            )
         if stop_success:
             print(
                 f"[VIEW] Tesla stopped. "
@@ -1754,6 +1929,7 @@ def main():
         if settings_changed:
             world.apply_settings(original_settings)
         if obstacle is not None:
+            
             obstacle.destroy()
 
         print("Vehicle cleaned up; world settings restored.")
