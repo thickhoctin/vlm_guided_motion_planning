@@ -483,7 +483,7 @@ def main():
                 Path(VLM_DECISION_PATH).read_text()
             )
 
-            expected = f"{CARLA_SCENE}_rgb.png"
+            expected = f"p224_{CARLA_SCENE}_rgb.png"
 
             if Path(record["image"]).name != expected:
                 raise ValueError(
@@ -605,10 +605,11 @@ def main():
     world = client.load_world(
         "Town01_Opt",
         reset_settings=True,
-        map_layers=carla.MapLayer(
-            carla.MapLayer.Buildings
-            | carla.MapLayer.StreetLights
-        ),
+        map_layers=carla.MapLayer.NONE
+        # (
+        #     carla.MapLayer.Buildings
+        #     | carla.MapLayer.StreetLights
+        # ),
     )
     if demo_enabled:
         world.set_weather(carla.WeatherParameters.ClearNoon)

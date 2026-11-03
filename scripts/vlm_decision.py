@@ -11,20 +11,45 @@ from transformers import AutoProcessor, AutoModelForMultimodalLM
 MODEL_ID = "Qwen/Qwen3-VL-2B-Instruct"
 
 PROMPT = """
-Analyze this forward-facing CARLA camera image.
+You are analyzing one image from a forward-facing
+camera mounted on the ego vehicle in CARLA.
 
-PERCEPTION TASK ONLY:
-Is there another vehicle (car, truck, or bus)
-directly ahead, occupying the camera vehicle's lane?
+TASK:
+Determine whether a DIFFERENT vehicle (car, truck,
+or bus) is visibly occupying the ego vehicle's
+driving lane ahead.
 
-Ignore traffic lights, road rules, and whether the
-vehicle should brake. Only identify vehicle presence.
+IMPORTANT RULES:
+- Set vehicle_ahead=true ONLY if a distinct vehicle
+  body is actually visible in the image.
+- Look for a recognizable car, truck, or bus body.
+- Road markings, yellow lane lines, shadows,
+  buildings, poles, and traffic signs are NOT vehicles.
+- Do NOT infer a vehicle merely because the image
+  shows a driving lane.
+- Ignore any visible parts of the ego vehicle.
+- If no other vehicle is visible ahead, return false.
+- If an object may be a vehicle but is unclear,
+  return null.
+- When true, describe the vehicle's appearance
+  and approximate location in the image.
 
-Return exactly one JSON object with:
-- "vehicle_ahead": true, false, or null if uncertain
-- "reason": a brief visual observation
+Return exactly one JSON object containing:
 
-Do not guess vehicle speed or distance.
+- "vehicle_ahead":
+    true  = a clearly visible car, truck, or bus is
+            occupying the ego vehicle's lane ahead
+    false = no such vehicle is visible
+    null  = the image is too ambiguous to determine
+
+- "reason":
+    A short description of the visual evidence.
+    If a vehicle is present, describe its actual
+    appearance and location.
+    If absent, explain what is visible instead.
+
+Do not copy example descriptions.
+Do not invent objects.
 Do not output Markdown or additional text.
 """
 
