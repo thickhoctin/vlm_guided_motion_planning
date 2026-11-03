@@ -71,6 +71,9 @@ TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
 TARGET_SPEED_MPS = float(
     os.environ.get("TARGET_SPEED_MPS", "2.5")
 )
+USE_REAR_AXLE = os.environ.get(
+    "USE_REAR_AXLE", "0"
+) == "1"
 
 
 class Observation(ct.Structure):
@@ -1036,7 +1039,7 @@ def main():
             )
 
         fl, fr, rl, rr = wheels
-
+        max_steering_limit = fl.max_steer_angle * math.pi / 180.0
         # Midpoint of front axle.
         front_x = (fl.position.x + fr.position.x) / 2.0
         front_y = (fl.position.y + fr.position.y) / 2.0
@@ -1061,11 +1064,17 @@ def main():
         )
 
         wheelbase_m = raw_wheelbase / 100.0
+        front_ahead_m = (
+            (front_x / 100.0 - origin.x) * forward.x
+            + (front_y / 100.0 - origin.y) * forward.y
+        )
         print(
-            f"[VEHICLE GEOMETRY] "
-            f"raw_axle_separation={raw_wheelbase:.2f} "
+            "\n"
+            f"[GEOMETRY CHECK] "
+            f"front_ahead={front_ahead_m:.3f}m "
+            f"rear_behind={rear_axle_offset_m:.3f}m "
+            f"sum={front_ahead_m + rear_axle_offset_m:.3f}m "
             f"wheelbase={wheelbase_m:.3f}m"
-            f"rear_offset={rear_axle_offset_m:.3f}m"
             "\n"
         )
 
@@ -1080,11 +1089,20 @@ def main():
                 "Unexpected rear-axle offset. "
                 "Check wheel-coordinate frame and units."
             )
+        tracking_offset_m = (
+            rear_axle_offset_m if USE_REAR_AXLE else 0.0
+        )
+
+        print(
+            f"[TRACKING GEOMETRY] "
+            f"rear_axle_enabled={USE_REAR_AXLE} "
+            f"offset={tracking_offset_m:.3f}m"
+        )
             
         config = Config(
-            rear_axle_offset_m,   # Temporary actor-origin reference
+            tracking_offset_m,   # Temporary actor-origin reference
             wheelbase_m,   # Approximate wheelbase
-            0.6,   # Steering limit
+            max_steering_limit,   # Steering limit
             3.0,   # Acceleration limit
             6.0,   # Braking limit
             30.0,  # Speed limit
@@ -1259,6 +1277,17 @@ def main():
             
             # Maintain monotonic progress through a turning route.
             if TURN_DEMO:
+                forward = transform.get_forward_vector()
+
+                tracking_x = (
+                    transform.location.x
+                    - tracking_offset_m * forward.x
+                )
+
+                tracking_y = (
+                    transform.location.y
+                    - tracking_offset_m * forward.y
+                )
                 last_candidate = min(
                     len(reference),
                     route_progress_idx + 5,
@@ -1267,8 +1296,8 @@ def main():
                 nearest_idx = min(
                     range(route_progress_idx, last_candidate),
                     key=lambda i: (
-                        (reference[i][0] - transform.location.x) ** 2
-                        + (reference[i][1] - transform.location.y) ** 2
+                        (reference[i][0] - transform.location.x - tracking_offset_m * forward.x) ** 2
+                        + (reference[i][1] - transform.location.y - tracking_offset_m * forward.y) ** 2
                     ),
                 )
 

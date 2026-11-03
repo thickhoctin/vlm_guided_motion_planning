@@ -92,7 +92,15 @@ try:
         raise RuntimeError("No suitable spawn point")
     physics_control = vehicle.get_physics_control()
     
-    print(f"Radius: {vehicle.get_physics_control().wheels.radius} cm")
+    # print(f"Radius: {vehicle.get_physics_control().wheels.radius} cm")
+    wheels = vehicle.get_physics_control().wheels
+    for name, wheel in zip(
+        ("FL", "FR", "RL", "RR"), wheels
+    ):
+        print(
+            f"[WHEEL] {name} "
+            f"max_steer={wheel.max_steer_angle:.2f}deg"
+        )
 
 
     print("Vehicle ID:", vehicle.id)
