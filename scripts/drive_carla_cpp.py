@@ -754,7 +754,7 @@ def main():
                     raise RuntimeError("Invalid vehicle_ahead field")
                 expected_maneuver =("STOP" if ahead else "KEEP_LANE")
                 # Check if the same maneuver
-                if decision.get("maneuver" != expected_maneuver):
+                if decision.get("maneuver") != expected_maneuver:
                     raise RuntimeError("Contradictory VLM decision")
                 vlm_maneuver = load_vlm_maneuver(str(result_path))
                 print(

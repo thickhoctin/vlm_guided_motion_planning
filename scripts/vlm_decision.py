@@ -8,11 +8,14 @@ from PIL import Image
 from transformers import AutoProcessor, AutoModelForMultimodalLM
 
 
-MODEL_ID = "Qwen/Qwen3-VL-2B-Instruct"
+MODEL_ID = "Qwen/Qwen3.5-2B"
 
 PROMPT = """
 You are analyzing one image from a forward-facing
 camera mounted on the ego vehicle in CARLA.
+
+The ego vehicle is BEHIND the camera and is NOT
+visible in this image.
 
 TASK:
 Determine whether a DIFFERENT vehicle (car, truck,
@@ -22,6 +25,8 @@ driving lane ahead.
 IMPORTANT RULES:
 - Set vehicle_ahead=true ONLY if a distinct vehicle
   body is actually visible in the image.
+- A vehicle seen from behind ahead of the camera
+  is another vehicle.
 - Look for a recognizable car, truck, or bus body.
 - Road markings, yellow lane lines, shadows,
   buildings, poles, and traffic signs are NOT vehicles.
@@ -43,7 +48,7 @@ Return exactly one JSON object containing:
     null  = the image is too ambiguous to determine
 
 - "reason":
-    A short description of the visual evidence.
+    A short description of the visual evidence. Maximum 10 words.
     If a vehicle is present, describe its actual
     appearance and location.
     If absent, explain what is visible instead.
