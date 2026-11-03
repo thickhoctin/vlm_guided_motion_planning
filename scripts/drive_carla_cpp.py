@@ -1026,17 +1026,63 @@ def main():
                 f"y={obstacle_y:.2f} "
                 f"radius=0.60"
             )
+        
+        # Calculate vehicle wheelbase
         physics_control = vehicle.get_physics_control()
         wheels = physics_control.wheels
-        if len(wheels) >= 4:
-            front_y = wheels[0].position.y  # Front axle position along the vehicle axis
-            rear_y = wheels[2].position.y   # Rear axle position along the vehicle axis
-            
-            # Wheelbase is the absolute distance between front and rear axle (in cm)
-            wheelbase_m = abs(front_y - rear_y) / 100.0
+        if len(wheels) != 4:
+            raise RuntimeError(
+                f"Expected 4 wheels, got {len(wheels)}"
+            )
+
+        fl, fr, rl, rr = wheels
+
+        # Midpoint of front axle.
+        front_x = (fl.position.x + fr.position.x) / 2.0
+        front_y = (fl.position.y + fr.position.y) / 2.0
+
+        # Midpoint of rear axle.
+        rear_x = (rl.position.x + rr.position.x) / 2.0
+        rear_y = (rl.position.y + rr.position.y) / 2.0
+
+        # Wheel positions in the CARLA 0.9.x physics
+        # representation are commonly expressed in cm.
+        raw_wheelbase = math.hypot(
+            front_x - rear_x,
+            front_y - rear_y,
+        )
+        transform = vehicle.get_transform()
+        origin = transform.location
+        forward = transform.get_forward_vector()
+
+        rear_axle_offset_m = (
+            (origin.x - rear_x / 100.0) * forward.x +
+            (origin.y - rear_y / 100.0) * forward.y
+        )
+
+        wheelbase_m = raw_wheelbase / 100.0
+        print(
+            f"[VEHICLE GEOMETRY] "
+            f"raw_axle_separation={raw_wheelbase:.2f} "
+            f"wheelbase={wheelbase_m:.3f}m"
+            f"rear_offset={rear_axle_offset_m:.3f}m"
+            "\n"
+        )
+
+        # Check wheelbase and rear axle offset
+        if not 2.0 < wheelbase_m < 4.5:
+            raise RuntimeError(
+                f"Implausible wheelbase: {wheelbase_m:.3f}m. "
+                "Check CARLA wheel-position units."
+            )
+        if not 0.5 < rear_axle_offset_m < 2.5:
+            raise RuntimeError(
+                "Unexpected rear-axle offset. "
+                "Check wheel-coordinate frame and units."
+            )
             
         config = Config(
-            0.0,   # Temporary actor-origin reference
+            rear_axle_offset_m,   # Temporary actor-origin reference
             wheelbase_m,   # Approximate wheelbase
             0.6,   # Steering limit
             3.0,   # Acceleration limit
