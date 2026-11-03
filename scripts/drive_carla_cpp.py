@@ -1026,10 +1026,18 @@ def main():
                 f"y={obstacle_y:.2f} "
                 f"radius=0.60"
             )
-
+        physics_control = vehicle.get_physics_control()
+        wheels = physics_control.wheels
+        if len(wheels) >= 4:
+            front_y = wheels[0].position.y  # Front axle position along the vehicle axis
+            rear_y = wheels[2].position.y   # Rear axle position along the vehicle axis
+            
+            # Wheelbase is the absolute distance between front and rear axle (in cm)
+            wheelbase_m = abs(front_y - rear_y) / 100.0
+            
         config = Config(
             0.0,   # Temporary actor-origin reference
-            2.8,   # Approximate wheelbase
+            wheelbase_m,   # Approximate wheelbase
             0.6,   # Steering limit
             3.0,   # Acceleration limit
             6.0,   # Braking limit
@@ -1397,7 +1405,32 @@ def main():
                     f"Controller stopped at step {step}, "
                     f"status={status}"
                 )
-                break            
+                break
+            
+            # Turning diagnostics: report route heading and
+            # compare commanded steering with physical steering.
+            if TURN_DEMO and 550 <= step <= 1600 and step % 20 == 0:
+                j = min(route_progress_idx, len(reference) - 2)
+
+                dx = reference[j + 1][0] - reference[j][0]
+                dy = reference[j + 1][1] - reference[j][1]
+
+                road_yaw = math.degrees(math.atan2(dy, dx))
+
+                yaw_error = (
+                    (road_yaw - transform.rotation.yaw + 180.0)
+                    % 360.0
+                ) - 180.0
+
+                print(
+                    f"[TURN TRACK] step={step} "
+                    f"idx={j} "
+                    f"cte={command.cross_track_error_m:+.3f}m "
+                    f"yaw_error={yaw_error:+.1f}deg "
+                    f"steer_cmd={command.steer_rad_right:+.3f}rad "
+                    f"steer_actual={steering_right:+.3f}rad"
+                )
+            
             # Emergency guard for experimental long routes.
             cte = command.cross_track_error_m
 
@@ -2187,10 +2220,6 @@ def main():
         # Existing code continues here.
         final_location = vehicle.get_location()
 
-        displacement = math.hypot(
-            final_location.x - initial_location.x,
-            final_location.y - initial_location.y
-        )
         displacement = math.hypot(
             final_location.x - initial_location.x,
             final_location.y - initial_location.y

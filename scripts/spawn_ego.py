@@ -90,6 +90,9 @@ try:
 
     if vehicle is None:
         raise RuntimeError("No suitable spawn point")
+    physics_control = vehicle.get_physics_control()
+    
+    print(f"Radius: {vehicle.get_physics_control().wheels.radius} cm")
 
 
     print("Vehicle ID:", vehicle.id)
