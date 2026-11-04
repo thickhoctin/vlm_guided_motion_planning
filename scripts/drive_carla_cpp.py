@@ -805,6 +805,13 @@ def main():
     settings_changed = False
     obstacle = None
     collision_sensor = None
+    # sensor callback:
+    def on_collision(event):
+        frame = event.frame
+        actor_id = event.other_actor.type_id
+        print(
+            f"[COLLISION] frame={frame} other_actor={actor_id}"
+        )
 
     try:
         settings = world.get_settings()
@@ -926,6 +933,9 @@ def main():
         )
         if collision_sensor is None:
             raise RuntimeError("No collison sensor is spawn")
+        listening = collision_sensor.listen(on_collision)
+        if listening:
+            print("Collision event is listening \n")
         print(
             f"[COLLISION SENSOR] id={collision_sensor.id} "
             f"type={collision_sensor.type_id}"
