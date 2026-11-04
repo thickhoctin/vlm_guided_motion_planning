@@ -826,9 +826,13 @@ def main():
     def on_lane_invasion(event):
             location = event.transform.location
             sensor_events.put_nowait({
-                "kind": event.crossed_lane_markings,
+                "kind": "lane_invasion",
                 "frame": event.frame,
                 "timestamp": event.timestamp,
+                "markings":[
+                    str(marking.type)
+                    for marking in event.coressed_lane_markings
+                ],
                 "position":{
                     "x": location.x,
                     "y": location.y,
@@ -962,8 +966,11 @@ def main():
             raise RuntimeError("No collison sensor is spawn")
         # Listen to event
         collision_sensor.listen(on_collision)
+        lane_sensor.listen(on_lane_invasion)
         if collision_sensor.is_listening():
-            print("Collision event is listening \n")
+            print("[COLLISION SENSOR] Listening \n")
+        if lane_sensor.is_listening():
+            print("[LANE SENSOR] Listening \n")
 
         # Spawn a lane invasion sensor
         l_i_sensor_blueprint = world.get_blueprint_library().find(
@@ -2450,6 +2457,11 @@ def main():
             f"distance_traveled={distance_traveled_m:.2f}m "
             f"planned_length={route_length_m(reference):.2f}m"
         )
+        print(
+            f'[PID SAFETY SUMMARY] '
+            f'collision events={collision_count} '
+            f'lane invasion events={lane_invasion_count}'
+        )
 
         # Existing code continues here.
         final_location = vehicle.get_location()
@@ -2506,6 +2518,10 @@ def main():
             if collision_sensor.is_listening():
                 collision_sensor.stop()
             collision_sensor.destroy()
+        if lane_sensor is not None:
+            if lane_sensor.is_listening():
+                lane_sensor.stop()
+            lane_sensor.destroy()
         if vehicle is not None:
             try:
                 vehicle.apply_control(
