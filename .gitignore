@@ -93,3 +93,7 @@ Thumbs.db
 
 # Training folder
 /runs/*
+
+# Some benchmark script
+/scripts/benchmark*
+/scripts/integrate_carla_pid*

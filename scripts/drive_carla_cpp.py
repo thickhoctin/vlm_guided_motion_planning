@@ -68,12 +68,20 @@ DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
 MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
 TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
 
+# Keep the existing C++ backend as the default.
+CONTROLLER_BACKEND = os.environ.get("CONTROLLER_BACKEND", "cpp").lower()
+if CONTROLLER_BACKEND not in {"cpp", "carla_pid"}:
+    raise ValueError("CONTROLLER_BACKEND must be cpp or carla_pid")
+
 TARGET_SPEED_MPS = float(
     os.environ.get("TARGET_SPEED_MPS", "2.5")
 )
 USE_REAR_AXLE = os.environ.get(
     "USE_REAR_AXLE", "0"
 ) == "1"
+CARLA_FAST_STEER = (
+    os.environ.get("CARLA_FAST_STEER", "0") == "1"
+)
 
 
 class Observation(ct.Structure):
@@ -1033,13 +1041,21 @@ def main():
         # Calculate vehicle wheelbase
         physics_control = vehicle.get_physics_control()
         wheels = physics_control.wheels
+        # Inspect CARLA's speed-dependent steering limits
+        print(
+            "[STEERING CURVE]",
+            [
+                (p.x, p.y)
+                for p in physics_control.steering_curve
+            ],
+        )
         if len(wheels) != 4:
             raise RuntimeError(
                 f"Expected 4 wheels, got {len(wheels)}"
             )
 
         fl, fr, rl, rr = wheels
-        max_steering_limit = fl.max_steer_angle * math.pi / 180.0
+        max_steering_limit = math.radians(fl.max_steer_angle )
         # Midpoint of front axle.
         front_x = (fl.position.x + fr.position.x) / 2.0
         front_y = (fl.position.y + fr.position.y) / 2.0
@@ -1114,6 +1130,25 @@ def main():
             APPROACH_DECEL_MPS2,
             PLANNER_MODE, # Enable shadow planner
             STOP_RESPONE_TIME_S
+        )
+
+        # Initialize PID after the first CARLA world.tick(), reusing
+        # exactly the same turn_trace as the C++ route benchmark.
+        pid_backend = None
+        if CONTROLLER_BACKEND == "carla_pid":
+            if not TURN_DEMO or turn_trace is None:
+                raise RuntimeError(
+                    "CARLA PID integration currently requires "
+                    "TURN_DEMO=LEFT or TURN_DEMO=RIGHT"
+                )
+            from carla_pid_backend import CarlaPidBackend
+            pid_backend = CarlaPidBackend(
+                vehicle, map_obj, turn_trace, DT, TARGET_SPEED_MPS
+            )
+        print(
+            f"[CONTROL BACKEND] {CONTROLLER_BACKEND} "
+            f"cruise={TARGET_SPEED_MPS:.2f}m/s "
+            f"tracking_offset={tracking_offset_m:.3f}m"
         )
 
         initial_location = vehicle.get_location()
@@ -1296,8 +1331,8 @@ def main():
                 nearest_idx = min(
                     range(route_progress_idx, last_candidate),
                     key=lambda i: (
-                        (reference[i][0] - transform.location.x - tracking_offset_m * forward.x) ** 2
-                        + (reference[i][1] - transform.location.y - tracking_offset_m * forward.y) ** 2
+                        (reference[i][0] - tracking_x) ** 2
+                        + (reference[i][1] - tracking_y) ** 2
                     ),
                 )
 
@@ -1963,16 +1998,32 @@ def main():
                 terminal_brake_ticks += 1
 
             else:
-                # Preserve the original baseline behavior.
-                vehicle.apply_ackermann_control(
-                    carla.VehicleAckermannControl(
-                        steer=command.steer_rad_right,
-                        steer_speed=command.steer_speed_radps,
-                        speed=command.speed_mps,
-                        acceleration=ackermann_acceleration,
-                        jerk=0.0
+                if pid_backend is not None:
+                    # C++ owns the speed envelope/diagnostics; its
+                    # Pure Pursuit steering is NOT applied in PID mode.
+                    pid_control = pid_backend.run_step(command.speed_mps)
+                    vehicle.apply_control(pid_control)
+                    if step % 100 == 0:
+                        print(
+                            f"[PID CONTROL] step={step} "
+                            f"speed_cap={command.speed_mps:.3f}m/s "
+                            f"steer_norm={pid_control.steer:+.3f} "
+                            f"throttle={pid_control.throttle:.3f} "
+                            f"brake={pid_control.brake:.3f} "
+                            f"route_done={pid_backend.done}"
+                        )
+                else:
+                    # Preserve the original baseline behavior.
+                    vehicle.apply_ackermann_control(
+                        carla.VehicleAckermannControl(
+                            steer=command.steer_rad_right,
+                            steer_speed=( 0.0 if TURN_DEMO and CARLA_FAST_STEER else
+                            command.steer_speed_radps),
+                            speed=command.speed_mps,
+                            acceleration=ackermann_acceleration,
+                            jerk=0.0
+                        )
                     )
-                )
 
 
             world.tick()
@@ -1980,6 +2031,30 @@ def main():
             # Simulation time stays fixed at DT = 0.05 s.
             update_spectator(world, vehicle)
             new_location = vehicle.get_location()
+            
+            # Compare this tick's steering command with
+            # wheel feedback after the simulator advances.
+            if TURN_DEMO and 950 <= step <= 1600 and step % 20 == 0:
+                fl_after = vehicle.get_wheel_steer_angle(
+                    carla.VehicleWheelLocation.FL_Wheel
+                )
+                fr_after = vehicle.get_wheel_steer_angle(
+                    carla.VehicleWheelLocation.FR_Wheel
+                )
+
+                actual_after = math.radians(
+                    0.5 * (fl_after + fr_after)
+                )
+
+                print(
+                    f"[STEER RESPONSE] step={step} "
+                    f"requested={command.steer_rad_right:+.4f} "
+                    f"before={steering_right:+.4f} "
+                    f"after={actual_after:+.4f} "
+                    f"error_after="
+                    f"{command.steer_rad_right - actual_after:+.4f}"
+                )
+
             distance_traveled_m += math.hypot(
                 new_location.x - transform.location.x,
                 new_location.y - transform.location.y,
