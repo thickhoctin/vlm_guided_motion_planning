@@ -831,14 +831,13 @@ def main():
                 "timestamp": event.timestamp,
                 "markings":[
                     str(marking.type)
-                    for marking in event.coressed_lane_markings
+                    for marking in event.crossed_lane_markings
                 ],
                 "position":{
                     "x": location.x,
                     "y": location.y,
                     "z": location.z
                 },
-                "object": event.other_actor.type_id
             })
     
 
