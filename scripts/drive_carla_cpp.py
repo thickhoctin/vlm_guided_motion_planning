@@ -805,13 +805,38 @@ def main():
     settings_changed = False
     obstacle = None
     collision_sensor = None
+    lane_sensor = None
+    sensor_events = Queue()
+    collision_count = 0
+    lane_invasion_count = 0
     # sensor callback:
     def on_collision(event):
-        frame = event.frame
-        actor_id = event.other_actor.type_id
-        print(
-            f"[COLLISION] frame={frame} other_actor={actor_id}"
-        )
+        location = event.transform.location
+        sensor_events.put_nowait({
+            "kind": "collision",
+            "frame": event.frame,
+            "timestamp": event.timestamp,
+            "position":{
+                "x": location.x,
+                "y": location.y,
+                "z": location.z
+            },
+            "object": event.other_actor.type_id
+        })
+    def on_lane_invasion(event):
+            location = event.transform.location
+            sensor_events.put_nowait({
+                "kind": event.crossed_lane_markings,
+                "frame": event.frame,
+                "timestamp": event.timestamp,
+                "position":{
+                    "x": location.x,
+                    "y": location.y,
+                    "z": location.z
+                },
+                "object": event.other_actor.type_id
+            })
+    
 
     try:
         settings = world.get_settings()
@@ -923,6 +948,8 @@ def main():
             raise RuntimeError(
                 "No suitable free spawn point found"
             )
+
+        # Spawn a collision  sensor
         c_sensor_blueprint = world.get_blueprint_library().find(
                         "sensor.other.collision"
                     )
@@ -933,9 +960,23 @@ def main():
         )
         if collision_sensor is None:
             raise RuntimeError("No collison sensor is spawn")
-        listening = collision_sensor.listen(on_collision)
-        if listening:
+        # Listen to event
+        collision_sensor.listen(on_collision)
+        if collision_sensor.is_listening():
             print("Collision event is listening \n")
+
+        # Spawn a lane invasion sensor
+        l_i_sensor_blueprint = world.get_blueprint_library().find(
+            "sensor.other.lane_invasion"
+        )
+        lane_sensor = world.try_spawn_actor(
+            l_i_sensor_blueprint,
+            carla.Transform(),
+            attach_to=vehicle
+        )
+        if lane_sensor is None:
+            raise RuntimeError("No lane invasion sensor is spawn")
+        
         print(
             f"[COLLISION SENSOR] id={collision_sensor.id} "
             f"type={collision_sensor.type_id}"
@@ -2057,6 +2098,19 @@ def main():
 
 
             world.tick()
+            while True:
+                try:
+                    record = sensor_events.get_nowait()
+                except Empty:
+                    break
+                kind = record["kind"]
+                posision = record["position"]
+                if kind == "collision":
+                    collision_count += 1
+                else:
+                    lane_invasion_count += 1
+                print(str(record))
+
             # P2.3C: Pace simulation for visual inspection.
             # Simulation time stays fixed at DT = 0.05 s.
             update_spectator(world, vehicle)
@@ -2449,7 +2503,7 @@ def main():
 
     finally:
         if collision_sensor is not None:
-            if collision_sensor.is_listening:
+            if collision_sensor.is_listening():
                 collision_sensor.stop()
             collision_sensor.destroy()
         if vehicle is not None:
