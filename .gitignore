@@ -97,3 +97,4 @@ Thumbs.db
 # Some benchmark script
 /scripts/benchmark*
 /scripts/integrate_carla_pid*
+/unsloth_compiled_cache/
