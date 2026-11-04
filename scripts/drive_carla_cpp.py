@@ -966,11 +966,10 @@ def main():
             raise RuntimeError("No collison sensor is spawn")
         # Listen to event
         collision_sensor.listen(on_collision)
-        lane_sensor.listen(on_lane_invasion)
+        
         if collision_sensor.is_listening():
             print("[COLLISION SENSOR] Listening \n")
-        if lane_sensor.is_listening():
-            print("[LANE SENSOR] Listening \n")
+        
 
         # Spawn a lane invasion sensor
         l_i_sensor_blueprint = world.get_blueprint_library().find(
@@ -983,6 +982,11 @@ def main():
         )
         if lane_sensor is None:
             raise RuntimeError("No lane invasion sensor is spawn")
+        # Lane sensor listen
+        lane_sensor.listen(on_lane_invasion)
+        
+        if lane_sensor.is_listening():
+            print("[LANE SENSOR] Listening \n")
         
         print(
             f"[COLLISION SENSOR] id={collision_sensor.id} "
