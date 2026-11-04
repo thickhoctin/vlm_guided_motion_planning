@@ -804,6 +804,7 @@ def main():
     vehicle = None
     settings_changed = False
     obstacle = None
+    collision_sensor = None
 
     try:
         settings = world.get_settings()
@@ -832,6 +833,15 @@ def main():
                 blueprint,
                 spawn,
             )
+            c_sensor_blueprint = world.get_blueprint_library().find(
+                "sensor.other.collision"
+            )
+            collision_sensor = world.try_spawn_actor(
+                c_sensor_blueprint,
+                vehicle.get_transform(),
+                attach_to=vehicle
+            )
+            
 
             if vehicle is None:
                 raise RuntimeError(
@@ -872,6 +882,14 @@ def main():
                 if vehicle is not None:
                     reference = proposed_route
                     break
+                c_sensor_blueprint = world.get_blueprint_library().find(
+                    "sensor.other.collision"
+                )
+                collision_sensor = world.try_spawn_actor(
+                    c_sensor_blueprint,
+                    vehicle.get_transform(),
+                    attach_to=vehicle
+                )
                 if EXTENDED_ROUTE_M > 0:
                     z = vehicle.get_location().z + 0.3
 
@@ -914,6 +932,17 @@ def main():
         if vehicle is None:
             raise RuntimeError(
                 "No suitable free spawn point found"
+            )
+        if collision_sensor is None:
+            raise RuntimeError("No collison sensor is spawn")
+        print(
+            f"[COLLISION SENSOR] id={collision_sensor.id} "
+            f"type={collision_sensor.type_id}"
+        )
+
+        if collision_sensor.type_id != "sensor.other.collision":
+            raise RuntimeError(
+                f"Unexpected sensor type: {collision_sensor.type_id}"
             )
 
         vehicle.set_autopilot(False)
@@ -2431,8 +2460,9 @@ def main():
         if settings_changed:
             world.apply_settings(original_settings)
         if obstacle is not None:
-            
             obstacle.destroy()
+        if collision_sensor is not None:
+            collision_sensor.destroy()
 
         print("Vehicle cleaned up; world settings restored.")
 
