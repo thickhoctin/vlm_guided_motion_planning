@@ -49,7 +49,8 @@ def generated_answer(model, processor, user_message):
 
 
 def main():
-    adapter_path = Path(ADAPTER_DIR)
+    # adapter_path = Path(ADAPTER_DIR)
+    adapter_path = Path("outputs/qwen35_driving_lora_v1")
 
     if not (adapter_path / "adapter_config.json").is_file():
         raise FileNotFoundError(
@@ -78,7 +79,7 @@ def main():
     train_examples, val_examples = prepare_datasets()
     baseline_correct = 0
     lora_correct = 0
-    num_eval_examples = 100
+    num_eval_examples = -1
     lora_tp = 0
     lora_fp = 0
     lora_fn = 0

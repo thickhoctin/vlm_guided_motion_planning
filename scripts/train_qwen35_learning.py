@@ -13,8 +13,8 @@ MODEL_NAME = "unsloth/Qwen3.5-2B"
 DATA_DIR = Path("data/driving_vqa")
 TRAIN_JSON = DATA_DIR / "train.json"
 
-ADAPTER_DIR = Path("outputs/qwen35_driving_lora_v1")
-TRAINING_OUTPUT_DIR = "outputs/qwen35_training_v1"
+ADAPTER_DIR = Path("outputs/qwen35_driving_lora_v2")
+TRAINING_OUTPUT_DIR = "outputs/qwen35_training_v2"
 SEED = 3407
 MAX_TRAIN_EXAMPLES = None
 MAX_VAL_EXAMPLES = None
@@ -109,7 +109,7 @@ def build_training_config():
         output_dir=TRAINING_OUTPUT_DIR,
 
         # Full training run
-        num_train_epochs=1,
+        num_train_epochs=3,
         max_steps=-1,
 
         # GPU workload
@@ -134,7 +134,7 @@ def build_training_config():
         # Validation
         eval_strategy="steps",
         eval_steps=200,
-        
+
         # Checkpoints
         save_strategy="steps",
         save_steps=200,
