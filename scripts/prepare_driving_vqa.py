@@ -91,8 +91,20 @@ def format_question_block(questions: str | list[str], choices: dict) -> str:
 def convert_to_conversation(image, questions: str | list[str], choices: dict, correct_keys : list, explaination: str):
     question_block = format_question_block(questions, choices)
     prompt = (
-    "Analyze the driving scene and answer all the questions.\n"
-    "Use the visible evidence. Do not invent objects.\n\n"
+    "Analyze this driving theory image and answer all questions.\n"
+    "Select all correct choices from the available options.\n"
+    "Use visible evidence and applicable French driving rules.\n"
+    "Do not invent signs, speeds, or vehicle motion.\n\n"
+
+    "REQUIRED RESPONSE FORMAT:\n"
+    "Correct answers:\n"
+    "<LETTER>. <OPTION_TEXT>\n"
+    "Explanation: <brief evidence-based explanation>. No more than 20 words\n\n"
+
+    "Use one answer line per selected option.\n"
+    "Do not write an introduction or repeat the questions.\n"
+    "Do not use Markdown bold formatting.\n"
+    "Start your response with 'Correct answers:'.\n\n"
     f"{question_block}"
     )
     if not correct_keys:
