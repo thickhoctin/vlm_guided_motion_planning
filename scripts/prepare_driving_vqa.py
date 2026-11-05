@@ -106,6 +106,7 @@ def convert_to_conversation(image, questions: str | list[str], choices: dict, co
     "Do not use Markdown bold formatting.\n"
     "Start your response with 'Correct answers:'.\n\n"
     f"{question_block}"
+    "For two questions, select at least one option from A/B for Question 1, and at least one from C/D for Question 2."
     )
     if not correct_keys:
         raise ValueError("Correct keys is empty")

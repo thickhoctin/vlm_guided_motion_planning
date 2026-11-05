@@ -101,6 +101,7 @@ def build_training_config():
         output_dir="outputs/qwen35_training_smoke",
 
         # GPU workload
+        per_device_train_batch_size=1,
         per_device_eval_batch_size=1,
         gradient_accumulation_steps=2,
         max_steps=2,
