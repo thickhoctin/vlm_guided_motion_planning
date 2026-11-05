@@ -85,6 +85,8 @@ def format_question_block(questions: str | list[str], choices: dict) -> str:
             f"Question 2: {questions[1]}\n"
             f"Options:\n{second_options}"
         )
+    if isinstance(questions, list) and len(questions) > 2:
+        raise ValueError("Expected one or two questions")
 
 def convert_to_conversation(image, questions: str | list[str], choices: dict, correct_keys : list, explaination: str):
     question_block = format_question_block(questions, choices)
