@@ -36,11 +36,15 @@ def generated_answer(model, processor, user_message):
     )
     input_length = inputs["input_ids"].shape[-1]
     new_tokens = output_ids[0, input_length:]
+    eos_id = processor.tokenizer.convert_tokens_to_ids(
+        "<|im_end|>"
+    )
+    finished = new_tokens.numel() > 0 and new_tokens[-1].item() == eos_id
     answer = processor.tokenizer.decode(
         new_tokens,
         skip_special_tokens=False,
     )
-    return answer
+    return answer, finished
 
 
 
@@ -53,24 +57,24 @@ def main():
         )
     # Load model
     model, processor = FastVisionModel.from_pretrained(
-        model_name=MODEL_NAME,
+        model_name=str(adapter_path),
         load_in_4bit=False,
         dtype=torch.bfloat16,
-        use_gradient_checkpointing='unsloth'
     )
     print(f'Model loaded successfully: {MODEL_NAME}')
-    model = FastVisionModel.get_peft_model(
-        model,
-        finetune_vision_layers=False, # Don't train image encoder weight
-        finetune_language_layers=True, 
-        finetune_attention_modules=True,
-        finetune_mlp_modules=False, # Skip mlp adapter
-        r=8, # Small adapter rank
-        lora_alpha=8, # LoRA scalling factor
-        lora_dropout=0, # No dropout
-        bias="none",
-        random_state=3407,
+    FastVisionModel.for_inference(model)
+    model.eval()
+    print(f"Loaded trained adapter from: {adapter_path}")
+    if not getattr(model, "peft_config", None):
+        raise RuntimeError("LoRA adapter was not loaded!")
+
+    print("Loaded adapters:", list(model.peft_config.keys()))
+
+    print(
+        "Adapter disabling supported:",
+        hasattr(model, "disable_adapter")
     )
+
     train_examples, val_examples = prepare_datasets()
     baseline_correct = 0
     lora_correct = 0
@@ -80,18 +84,23 @@ def main():
         expected_response = example["messages"][1]["content"][0]["text"]
         expected = parse_answer_keys(expected_response)
         with model.disable_adapter():
-            baseline_ouput = generated_answer(model, processor, user_message)
+            baseline_output, baseline_finished = generated_answer(model, processor, user_message)
 
-        lora_output = generated_answer(model, processor,user_message)
-        baseline = parse_answer_keys(baseline_ouput)
+        lora_output, lora_finished = generated_answer(model, processor,user_message)
+        print("\nRAW BASELINE OUTPUT:")
+        print(repr(baseline_output))
+
+        print("\nRAW LORA OUTPUT:")
+        print(repr(lora_output))
+        baseline = parse_answer_keys(baseline_output)
         lora = parse_answer_keys(lora_output)
 
-        baseline_correct += int(baseline==expected)
-        lora_correct += int(lora==expected)
+        baseline_correct += int(baseline==expected and baseline_finished)
+        lora_correct += int(lora==expected and lora_finished)
         print(f"\nExample {i + 1}")
         print("Expected:", expected)
-        print("Baseline:", baseline)
-        print("LoRA:", lora)
+        print("Baseline:", baseline, "Finished:", baseline_finished,)
+        print("LoRA:", lora, "Finished:", lora_finished,)
 
     total = len(val_examples)
 
