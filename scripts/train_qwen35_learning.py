@@ -13,11 +13,11 @@ MODEL_NAME = "unsloth/Qwen3.5-2B"
 DATA_DIR = Path("data/driving_vqa")
 TRAIN_JSON = DATA_DIR / "train.json"
 
-ADAPTER_DIR = Path("outputs/qwen35_driving_lora_smoke")
-
+ADAPTER_DIR = Path("outputs/qwen35_driving_lora_v1")
+TRAINING_OUTPUT_DIR = "outputs/qwen35_training_v1"
 SEED = 3407
-MAX_TRAIN_EXAMPLES = 16
-MAX_VAL_EXAMPLES = 4
+MAX_TRAIN_EXAMPLES = None
+MAX_VAL_EXAMPLES = None
 
 def count_parameters(model):
     total = sum(p.numel() for p in model.parameters())
@@ -36,8 +36,11 @@ def prepare_datasets():
         val_fraction=0.1,
         seed=SEED
     )
-    train_records = train_records[:MAX_TRAIN_EXAMPLES]
-    val_records = val_records[:MAX_VAL_EXAMPLES]
+    if MAX_TRAIN_EXAMPLES is not None:
+        train_records = train_records[:MAX_TRAIN_EXAMPLES]
+    if MAX_VAL_EXAMPLES is not None:
+        val_records = val_records[:MAX_VAL_EXAMPLES]
+    
     train_examples = []
     val_examples = []
     for record in train_records:
@@ -50,6 +53,11 @@ def prepare_datasets():
             image = load_image(image_path)
             example = convert_record_to_conversation(image, record)
             val_examples.append(example)
+    assert len(train_examples) > 1000, "Training set unexpectedly small"
+    assert len(val_examples) > 100, "Validation set unexpectedly small"
+
+    print("Training examples:", len(train_examples))
+    print("Validation examples:", len(val_examples))
     return train_examples, val_examples
 
 def inspect_collator(collator, processor, example):
@@ -98,32 +106,47 @@ def inspect_collator(collator, processor, example):
 
 def build_training_config():
     return SFTConfig(
-        output_dir="outputs/qwen35_training_smoke",
+        output_dir=TRAINING_OUTPUT_DIR,
+
+        # Full training run
+        num_train_epochs=1,
+        max_steps=-1,
 
         # GPU workload
         per_device_train_batch_size=1,
         per_device_eval_batch_size=1,
         gradient_accumulation_steps=2,
-        max_steps=2,
+        dataloader_num_workers=0,
 
         # Optimization
-        learning_rate=2e-4,
+        learning_rate=1e-4,
         warmup_steps=0,
-        lr_scheduler_type="constant",
+        lr_scheduler_type="cosine",
+        warmup_ratio=0.03,
         optim="adamw_8bit",
         weight_decay=0.0001,
+        max_grad_norm=1.0,
 
         # Numeric precision
         bf16=True,
         fp16=False,
 
+        # Validation
+        eval_strategy="steps",
+        eval_steps=200,
+        
+        # Checkpoints
+        save_strategy="steps",
+        save_steps=200,
+        save_total_limit=2,
+        load_best_model_at_end=True,
+        metric_for_best_model="eval_loss",
+        greater_is_better=False,
+
         # Logging
         logging_steps=1,
         seed=SEED,
         report_to="none",
-
-        eval_strategy="no",
-        save_strategy="no",
 
         # Multimodal training settings
         remove_unused_columns=False,
@@ -200,6 +223,7 @@ def main():
         tokenizer=processor,
         data_collator=collator,
         train_dataset=train_examples,
+        eval_dataset=val_examples,
         args=training_args,
     )
     print("Starting LoRA training...")
@@ -215,19 +239,22 @@ def main():
     loss = metrics.get("train_loss")
     print("Final mean training loss:", loss)
 
-    assert trainer.state.global_step == 2, (
-        "Training did not finish two optimizer steps"
+    assert trainer.state.global_step > 2, (
+        "Full training did not finish the expected updates"
     )
 
     assert loss is not None and math.isfinite(loss), (
         "Training loss is missing, NaN or infinite"
     )
 
-    print("Training smoke test PASSED")
+    print("Optimizer steps:", trainer.state.global_step)
+    print("Best checkpoint:", trainer.state.best_model_checkpoint)
+    print("Best validation loss:", trainer.state.best_metric)
+
     model.save_pretrained(ADAPTER_DIR)
     processor.save_pretrained(ADAPTER_DIR)
 
-    print(f"Adapter saved to: {ADAPTER_DIR}")
+    print("Saved trained adapter to:", ADAPTER_DIR)
 
     
     
