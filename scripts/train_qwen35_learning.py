@@ -6,7 +6,7 @@ import math
 from unsloth import FastVisionModel
 from unsloth.trainer import UnslothVisionDataCollator
 from trl import SFTTrainer, SFTConfig
-from prepare_driving_vqa import load_annotations, load_image, convert_record_to_conversation, split_records_by_image
+from scripts.prepare_driving_vqa import load_annotations, load_image, convert_record_to_conversation, split_records_by_image
 
 
 MODEL_NAME = "unsloth/Qwen3.5-2B"
