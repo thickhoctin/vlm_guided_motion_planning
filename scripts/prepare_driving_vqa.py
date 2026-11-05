@@ -90,17 +90,36 @@ def format_question_block(questions: str | list[str], choices: dict) -> str:
 
 def convert_to_conversation(image, questions: str | list[str], choices: dict, correct_keys : list, explaination: str):
     question_block = format_question_block(questions, choices)
-    pair_instruction = (
-        "For two questions, select at least one option from A/B "
-        "for Question 1 and at least one from C/D for Question 2.\n\n"
-        if isinstance(questions, list) and len(questions) == 2
-        else ""
+    is_paired = (
+        isinstance(questions, list)
+        and len(questions) == 2
     )
+    if is_paired:
+        instruction = (
+            "For two questions, select at least one option from A/B "
+            "for Question 1 and at least one from C/D for Question 2.\n\n"
+            if isinstance(questions, list) and len(questions) == 2
+            else ""
+        )
+    else:
+        instruction = (
+            "There is ONE question.\n"
+            "There may be ONE or MULTIPLE correct answers.\n"
+            "Evaluate EVERY available option independently.\n"
+            "Include ALL correct options, even if three are correct.\n"
+            "Do not assume that only one or two answers are correct.\n"
+        )
     prompt = (
     "Analyze this driving theory image and answer all questions.\n"
     "Select all correct choices from the available options.\n"
     "Use visible evidence and applicable French driving rules.\n"
     "Do not invent signs, speeds, or vehicle motion.\n\n"
+
+    "For speed questions:\n"
+    "- Distinguish the maximum permitted speed from all permitted speeds.\n"
+    "- If asked which speeds are permitted, assess EACH option.\n"
+    "- Consider the conditions stated in the question.\n"
+    "- Do not assume that only the highest permitted speed is correct.\n\n"
 
     "REQUIRED RESPONSE FORMAT:\n"
     "Correct answers:\n"
@@ -111,7 +130,7 @@ def convert_to_conversation(image, questions: str | list[str], choices: dict, co
     "Do not write an introduction or repeat the questions.\n"
     "Do not use Markdown bold formatting.\n"
     "Start your response with 'Correct answers:'.\n\n"
-    f"{pair_instruction}"
+    f"{instruction}"
     f"{question_block}"
     )
     if not correct_keys:

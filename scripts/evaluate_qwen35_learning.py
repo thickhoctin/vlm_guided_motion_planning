@@ -78,7 +78,11 @@ def main():
     train_examples, val_examples = prepare_datasets()
     baseline_correct = 0
     lora_correct = 0
-    for i, example in enumerate(val_examples):
+    num_eval_examples = 100
+    lora_tp = 0
+    lora_fp = 0
+    lora_fn = 0
+    for i, example in enumerate(val_examples[:num_eval_examples]):
         user_message = example["messages"][0]
 
         expected_response = example["messages"][1]["content"][0]["text"]
@@ -97,15 +101,30 @@ def main():
 
         baseline_correct += int(baseline==expected and baseline_finished)
         lora_correct += int(lora==expected and lora_finished)
+        lora_tp += len(lora & expected)
+        lora_fp += len(lora - expected)
+        lora_fn += len(expected - lora)
         print(f"\nExample {i + 1}")
         print("Expected:", expected)
         print("Baseline:", baseline, "Finished:", baseline_finished,)
         print("LoRA:", lora, "Finished:", lora_finished,)
 
-    total = len(val_examples)
+    total = len(val_examples[:num_eval_examples])
 
     baseline_accuracy = baseline_correct / total
     lora_accuracy = lora_correct / total
+    precision = lora_tp / max(1, lora_tp + lora_fp)
+    recall = lora_tp / max(1, lora_tp + lora_fn)
+
+    f1 = (
+        2 * precision * recall / (precision + recall)
+        if precision + recall > 0
+        else 0.0
+    )
+
+    print(f"LoRA precision: {precision:.1%}")
+    print(f"LoRA recall: {recall:.1%}")
+    print(f"LoRA F1: {f1:.1%}")
 
     print(f"Baseline accuracy: {baseline_accuracy:.1%}")
     print(f"LoRA accuracy: {lora_accuracy:.1%}")
