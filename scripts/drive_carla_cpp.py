@@ -40,6 +40,19 @@ from scripts.vlm_demo import (
     load_vlm_maneuver,
     select_demo_route,
 )
+from scripts.sensor_manager import FrontCamera
+
+
+
+
+
+
+
+
+
+
+
+
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
@@ -92,6 +105,9 @@ LOG_VERBOSE = (
 VLM_DECISION_PATH = os.environ.get("VLM_DECISION_PATH")
 # Capture a fresh imag, run Qwen, then drive
 VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
+CAMERA_CAPTURE_ENABLED = (
+    os.environ.get("CAMERA_CAPTURE_ENABLED", "0") == "1"
+)
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
 DEMO_OBSTACLE_INDEX = 6 # 12m ahead
 DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
@@ -148,69 +164,6 @@ def longitudinal_body_gap_m(ego, obstacle) -> float:
     )
 
     return obstacle_rear - ego_front
-
-
-def capture_demo_frame(world, ego, output_path: Path) -> int:
-    """Capture one RGB frame from this CARLA simulation."""
-
-    camera_bp = world.get_blueprint_library().find(
-        "sensor.camera.rgb"
-    )
-    camera_bp.set_attribute("image_size_x", "640")
-    camera_bp.set_attribute("image_size_y", "360")
-    camera_bp.set_attribute("fov", "90")
-    camera_bp.set_attribute("sensor_tick", "0.0")
-
-    camera_pose = carla.Transform(
-        carla.Location(x=1.5, y=0.0, z=2.4),
-        carla.Rotation(pitch=-10.0),
-    )
-
-    camera = None
-    frames = Queue()
-
-    try:
-        camera = world.spawn_actor(
-            camera_bp, camera_pose, attach_to=ego
-        )
-        camera.listen(frames.put)
-
-        # Advance exactly one synchronized simulation frame.
-        expected_frame = world.tick()
-
-        deadline = time.monotonic() + 20.0
-
-        while time.monotonic() < deadline:
-            try:
-                image = frames.get(
-                    timeout=max(0.01, deadline - time.monotonic())
-                )
-            except Empty:
-                break
-
-            if image.frame != expected_frame:
-                continue
-
-            output_path.parent.mkdir(
-                parents=True, exist_ok=True
-            )
-            image.save_to_disk(str(output_path))
-
-            print(
-                f"[CAMERA] frame={image.frame} "
-                f"image={output_path}"
-            )
-
-            return image.frame
-
-        raise TimeoutError(
-            f"No RGB image for frame {expected_frame}"
-        )
-
-    finally:
-        if camera is not None:
-            camera.stop()
-            camera.destroy()
 
 
 def main():
@@ -317,6 +270,7 @@ def main():
     obstacle = None
     collision_sensor = None
     lane_sensor = None
+    front_camera = None
     sensor_events = Queue()
     collision_count = 0
     lane_invasion_count = 0
@@ -525,6 +479,14 @@ def main():
             f"[EXPERIMENT] planner_mode={PLANNER_MODE} "
             f"accel_policy={ACKERMANN_ACCEL_POLICY}"
         )
+        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED:
+            front_camera = FrontCamera(
+                world,
+                vehicle,
+                max_frames=64,
+            )
+            print("[CAMERA] Persistent front camera attached")
+
         world.tick()
         if demo_enabled:
             if CARLA_SCENE == "blocked":
@@ -552,7 +514,25 @@ def main():
                 print("[DEMO] Physical obstacle:", obstacle.id)
             if VLM_ONESHOT:
                 image_path = (ROOT / "outputs" / "carla" / f"p224_{CARLA_SCENE}_rgb.png")
-                frame_id = capture_demo_frame(world, vehicle, image_path)
+                if front_camera is None:
+                    raise RuntimeError("Front camera not initialized")
+
+                # The driver owns this simulation tick.
+                frame_id = world.tick()
+
+                # Wait for the image from exactly this CARLA frame.
+                frame = front_camera.buffer.wait_for(
+                    frame_id,
+                    timeout_s=20.0,
+                )
+
+                frame.save_rgb(image_path)
+
+                print(
+                    f"[CAMERA] frame={frame.frame_id} "
+                    f"timestamp={frame.timestamp_s:.3f}s "
+                    f"image={image_path}"
+                )
                 result_path = (ROOT / "outputs" / "vlm" / f"{image_path.stem}_decision.json")
 
                 # prevent using old result
@@ -2032,6 +2012,16 @@ def main():
             time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
+        if front_camera is not None:
+            last_frame = front_camera.buffer.latest()
+
+            if last_frame is not None:
+                print(
+                    "[CAMERA] Last captured frame:",
+                    last_frame.frame_id,
+                )
+
+            front_camera.close()
         if collision_sensor is not None:
             if collision_sensor.is_listening():
                 collision_sensor.stop()
