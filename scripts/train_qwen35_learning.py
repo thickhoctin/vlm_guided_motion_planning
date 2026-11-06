@@ -204,7 +204,10 @@ def run_lora_training(
     initial_adapter_dir=None
 ):
     adapter_dir = Path(adapter_dir)
-
+    if (adapter_dir / "adapter_config.json").is_file():
+        raise FileExistsError(
+            f"Output adapter already exists: {adapter_dir}"
+        )
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable")
 
@@ -213,10 +216,9 @@ def run_lora_training(
     if initial_adapter_dir is not None:
         initial_adapter_dir = Path(initial_adapter_dir)
 
-        if (initial_adapter_dir / "adapter_config.json").exists():
-            raise FileExistsError(
-                f"An adapter already exists at {initial_adapter_dir}. "
-                "Use a new output directory to avoid overwriting it."
+        if not (initial_adapter_dir / "adapter_config.json").is_file():
+            raise FileNotFoundError(
+                 f"Source LoRA adapter not found: {initial_adapter_dir}"
             )
         if initial_adapter_dir.resolve() == adapter_dir.resolve():
             raise ValueError("Source and destination adapter directories must differ")
@@ -238,7 +240,7 @@ def run_lora_training(
         if not getattr(model,"peft_config", None):
             raise RuntimeError( "The source LoRA adapter was not loaded")
         print("Continuing LoRA from:", initial_adapter_dir)
-
+    FastVisionModel.for_training(model)
     # Verify that exiting LoRA weights are trainable
     trainable_names = [
         name for name, p in model.named_parameters()
@@ -262,7 +264,7 @@ def run_lora_training(
 
         print("Trainable LoRA tensors:", len(trainable_names))
     count_parameters(model)
-    FastVisionModel.for_training(model)
+    
 
     # 3. Build multimodal data collator.
     collator = build_vision_collator(model, processor)
