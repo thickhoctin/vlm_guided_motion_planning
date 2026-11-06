@@ -81,7 +81,7 @@ def convert_automingo_to_conversation(record: dict, frame_keys=FRAME_KEYS, max_s
 
     # Prompt
     prompt = (
-        "Analyze the following five driving-scene frames "
+        f"Analyze the following {len(frame_keys)} driving-scene frames "
         "in chronological order.\n"
         "Answer the question using visual evidence.\n"
         "Do not invent objects, signs, or events.\n\n"

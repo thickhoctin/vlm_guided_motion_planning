@@ -105,13 +105,23 @@ def inspect_collator(collator, processor, example):
     # assert "Analyze the driving scene" not in supervised_text
     return batch, supervised_text, example
 
-def build_training_config():
+def build_training_config(
+        *,
+    output_dir=TRAINING_OUTPUT_DIR,
+    num_train_epochs=3,
+    max_steps=-1,
+    eval_strategy="steps",
+    save_strategy="steps",
+    eval_steps=200,
+    save_steps=200,
+    load_best_model_at_end=True,
+):
     return SFTConfig(
         output_dir=TRAINING_OUTPUT_DIR,
 
         # Full training run
-        num_train_epochs=3,
-        max_steps=-1,
+        num_train_epochs=num_train_epochs,
+        max_steps=max_steps,
 
         # GPU workload
         per_device_train_batch_size=1,
@@ -133,14 +143,14 @@ def build_training_config():
         fp16=False,
 
         # Validation
-        eval_strategy="steps",
-        eval_steps=200,
+        eval_strategy=eval_strategy,
+        eval_steps=eval_steps,
 
         # Checkpoints
-        save_strategy="steps",
+        save_strategy=save_strategy,
         save_steps=200,
         save_total_limit=2,
-        load_best_model_at_end=True,
+        load_best_model_at_end=load_best_model_at_end,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
 
@@ -167,6 +177,95 @@ def build_vision_collator(model, processor):
         )
     return collator
 
+def build_lora_model(model):
+    model = FastVisionModel.get_peft_model(
+            model,
+            finetune_vision_layers=False, # Don't train image encoder weight
+            finetune_language_layers=True, 
+            finetune_attention_modules=True,
+            finetune_mlp_modules=False, # Skip mlp adapter
+            r=8, # Small adapter rank
+            lora_alpha=8, # LoRA scalling factor
+            lora_dropout=0, # No dropout
+            bias="none",
+            random_state=3407,
+        )
+    return model
+
+def run_lora_training(
+    train_examples,
+    val_examples,
+    *,
+    training_args,
+    adapter_dir,
+    resume_from_checkpoint=None,
+):
+    adapter_dir = Path(adapter_dir)
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is unavailable")
+
+    if not train_examples or not val_examples:
+        raise ValueError("Training and validation datasets must be non-empty")
+
+    if (adapter_dir / "adapter_config.json").exists():
+        raise FileExistsError(
+            f"An adapter already exists at {adapter_dir}. "
+            "Use a new output directory to avoid overwriting it."
+        )
+
+    # 1. Load pretrained Qwen and its processor.
+    model, processor = FastVisionModel.from_pretrained(
+        model_name=MODEL_NAME,
+        load_in_4bit=False,
+        dtype=torch.bfloat16,
+        use_gradient_checkpointing="unsloth",
+    )
+
+    # 2. Attach LoRA adapters.
+    model = build_lora_model(model)
+    count_parameters(model)
+    FastVisionModel.for_training(model)
+
+    # 3. Build multimodal data collator.
+    collator = build_vision_collator(model, processor)
+
+    # 4. Reuse the existing SFTTrainer pipeline.
+    trainer = SFTTrainer(
+        model=model,
+        tokenizer=processor,
+        data_collator=collator,
+        train_dataset=train_examples,
+        eval_dataset=val_examples,
+        args=training_args,
+    )
+
+    # 5. Train or resume from a saved checkpoint.
+    result = trainer.train(
+        resume_from_checkpoint=resume_from_checkpoint
+    )
+
+    print("Training metrics:", result.metrics)
+    print("Optimizer steps:", trainer.state.global_step)
+    print("Best checkpoint:", trainer.state.best_model_checkpoint)
+
+    loss = result.metrics.get("train_loss")
+
+    if trainer.state.global_step == 0:
+        raise RuntimeError("No optimizer steps were completed")
+
+    if loss is None or not math.isfinite(loss):
+        raise RuntimeError(f"Invalid training loss: {loss}")
+
+    # 6. Save the trained LoRA adapter and processor.
+    adapter_dir.mkdir(parents=True, exist_ok=True)
+    trainer.model.save_pretrained(adapter_dir)
+    processor.save_pretrained(adapter_dir)
+
+    print("Saved Automingo/DrivingVQA adapter to:", adapter_dir)
+
+    return result.metrics
+
 def main():
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable")
@@ -176,91 +275,12 @@ def main():
 
     # Load training data
     train_examples, val_examples = prepare_datasets()
-
-    # Load model
-    model, processor = FastVisionModel.from_pretrained(
-        model_name=MODEL_NAME,
-        load_in_4bit=False,
-        dtype=torch.bfloat16,
-        use_gradient_checkpointing='unsloth'
+    run_lora_training(
+        train_examples,
+        val_examples,
+        training_args=build_training_config(),
+        adapter_dir=ADAPTER_DIR,
     )
-    print(f'Model loaded successfully: {MODEL_NAME}')
-    model = FastVisionModel.get_peft_model(
-        model,
-        finetune_vision_layers=False, # Don't train image encoder weight
-        finetune_language_layers=True, 
-        finetune_attention_modules=True,
-        finetune_mlp_modules=False, # Skip mlp adapter
-        r=8, # Small adapter rank
-        lora_alpha=8, # LoRA scalling factor
-        lora_dropout=0, # No dropout
-        bias="none",
-        random_state=3407,
-    )
-    count_parameters(model)
-    FastVisionModel.for_training(model)
-    formatted = processor.apply_chat_template(
-        train_examples[0]["messages"],
-        tokenize=False,
-        add_generation_prompt=False,
-    )
-
-    print("TEMPLATE START:")
-    print(repr(formatted[:350]))
-
-    print("TEMPLATE END:")
-    print(repr(formatted[-500:]))
-    USER_MARKER =  "<|im_start|>user\n"
-    ASSISTANT_MARKER = "<|im_start|>assistant\n"
-    assert USER_MARKER in formatted
-    assert ASSISTANT_MARKER in formatted
-    
-    collator = build_vision_collator(model, processor)
-    # inspect_collator(
-    #     collator,
-    #     processor,
-    #     train_examples[0],
-    # )
-    training_args = build_training_config()
-    trainer = SFTTrainer(
-        model=model,
-        tokenizer=processor,
-        data_collator=collator,
-        train_dataset=train_examples,
-        eval_dataset=val_examples,
-        args=training_args,
-    )
-    print("Starting LoRA training...")
-
-    training_result = trainer.train()
-
-    print("Training finished!")
-    print("Training metrics:", training_result.metrics)
-    metrics = training_result.metrics
-
-    print("Optimizer steps:", trainer.state.global_step)
-
-    loss = metrics.get("train_loss")
-    print("Final mean training loss:", loss)
-
-    assert trainer.state.global_step > 2, (
-        "Full training did not finish the expected updates"
-    )
-
-    assert loss is not None and math.isfinite(loss), (
-        "Training loss is missing, NaN or infinite"
-    )
-
-    print("Optimizer steps:", trainer.state.global_step)
-    print("Best checkpoint:", trainer.state.best_model_checkpoint)
-    print("Best validation loss:", trainer.state.best_metric)
-
-    model.save_pretrained(ADAPTER_DIR)
-    processor.save_pretrained(ADAPTER_DIR)
-
-    print("Saved trained adapter to:", ADAPTER_DIR)
-
-    
     
 
 if __name__ == "__main__":
