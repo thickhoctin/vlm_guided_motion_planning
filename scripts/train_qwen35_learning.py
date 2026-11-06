@@ -115,6 +115,8 @@ def build_training_config(
     eval_steps=200,
     save_steps=200,
     load_best_model_at_end=True,
+    learning_rate=1e-4,
+    save_total_limit=2,
 ):
     return SFTConfig(
         output_dir=output_dir,
@@ -130,7 +132,7 @@ def build_training_config(
         dataloader_num_workers=0,
 
         # Optimization
-        learning_rate=1e-4,
+        learning_rate=learning_rate,
         warmup_steps=0,
         lr_scheduler_type="cosine",
         warmup_ratio=0.03,
@@ -149,7 +151,7 @@ def build_training_config(
         # Checkpoints
         save_strategy=save_strategy,
         save_steps=save_steps,
-        save_total_limit=2,
+        save_total_limit=save_total_limit,
         load_best_model_at_end=load_best_model_at_end,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
@@ -199,6 +201,7 @@ def run_lora_training(
     training_args,
     adapter_dir,
     resume_from_checkpoint=None,
+    initial_adapter_dir=None
 ):
     adapter_dir = Path(adapter_dir)
 
@@ -207,23 +210,57 @@ def run_lora_training(
 
     if not train_examples or not val_examples:
         raise ValueError("Training and validation datasets must be non-empty")
+    if initial_adapter_dir is not None:
+        initial_adapter_dir = Path(initial_adapter_dir)
 
-    if (adapter_dir / "adapter_config.json").exists():
-        raise FileExistsError(
-            f"An adapter already exists at {adapter_dir}. "
-            "Use a new output directory to avoid overwriting it."
-        )
+        if (initial_adapter_dir / "adapter_config.json").exists():
+            raise FileExistsError(
+                f"An adapter already exists at {initial_adapter_dir}. "
+                "Use a new output directory to avoid overwriting it."
+            )
+        if initial_adapter_dir.resolve() == adapter_dir.resolve():
+            raise ValueError("Source and destination adapter directories must differ")
+        model_source = str(initial_adapter_dir)
+    else:
+        model_source = MODEL_NAME
 
     # 1. Load pretrained Qwen and its processor.
     model, processor = FastVisionModel.from_pretrained(
-        model_name=MODEL_NAME,
+        model_name=model_source,
         load_in_4bit=False,
         dtype=torch.bfloat16,
         use_gradient_checkpointing="unsloth",
     )
+    if initial_adapter_dir is None:
+        # Attach LoRA adapters.
+        model = build_lora_model(model)
+    else:
+        if not getattr(model,"peft_config", None):
+            raise RuntimeError( "The source LoRA adapter was not loaded")
+        print("Continuing LoRA from:", initial_adapter_dir)
 
-    # 2. Attach LoRA adapters.
-    model = build_lora_model(model)
+    # Verify that exiting LoRA weights are trainable
+    trainable_names = [
+        name for name, p in model.named_parameters()
+        if p.requires_grad
+    ]   
+    if not trainable_names:
+        raise RuntimeError(
+            "No trainable parameters! Check adapter loading."
+        )
+    if initial_adapter_dir is not None:
+        unexpected = [
+            name for name in trainable_names
+            if "lora_" not in name.lower()
+        ]
+
+        if unexpected:
+            raise RuntimeError(
+                "Unexpected non-LoRA trainable parameters: "
+                + str(unexpected[:5])
+            )
+
+        print("Trainable LoRA tensors:", len(trainable_names))
     count_parameters(model)
     FastVisionModel.for_training(model)
 
@@ -248,6 +285,7 @@ def run_lora_training(
     print("Training metrics:", result.metrics)
     print("Optimizer steps:", trainer.state.global_step)
     print("Best checkpoint:", trainer.state.best_model_checkpoint)
+    print("Best validation loss:", trainer.state.best_metric)
 
     loss = result.metrics.get("train_loss")
 
