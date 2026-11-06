@@ -52,8 +52,8 @@ def main():
     # adapter_path = Path(ADAPTER_DIR)
     # adapter_path = Path("outputs/qwen35_driving_lora_v1")
     adapter_path = Path(
-    "outputs/qwen35_automingo_5frames_v1_lora"
-)
+        "outputs/qwen35_automingo_to_driving_3ep_v1_lora"
+    )
 
     if not (adapter_path / "adapter_config.json").is_file():
         raise FileNotFoundError(
