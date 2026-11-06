@@ -72,7 +72,7 @@ class CameraBuffer:
         ]
         with self._condition:
             buffered = {frame.frame_id: frame for frame in self._frames}
-            if any(frame_id not in buffered for frame_id in self._frames):
+            if any(frame_id not in buffered for frame_id in buffered):
                 raise LookupError(f"Missing frame(s) for sequence {required}")
             return [buffered[frame_id] for frame_id in required]
         
@@ -91,7 +91,7 @@ class FrontCamera:
         blueprint.set_attribute("image_size_x","640")
         blueprint.set_attribute("image_size_y","360")
         blueprint.set_attribute("fov", "90")
-        blueprint.set_attribute("sensor_tik", "0.0")
+        blueprint.set_attribute("sensor_tick", "0.0")
         mount = carla.Transform(
             carla.Location(x=1.5, y=0.0, z=2.4),
             carla.Rotation(pitch=-10.0)
@@ -103,3 +103,15 @@ class FrontCamera:
         except Exception:
             self.close()
             raise
+    def close(self) -> None:
+        """Stop and destroy the camera safely."""
+        self.buffer.close()
+
+        if self.sensor is not None:
+            sensor = self.sensor
+            self.sensor = None
+
+            try:
+                sensor.stop()
+            finally:
+                sensor.destroy()

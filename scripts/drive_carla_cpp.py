@@ -8,7 +8,6 @@ import time
 import json
 import sys
 import carla
-from queue import Queue, Empty
 from scripts.route_planning import (
     route_length_m, 
     build_reference,
@@ -41,6 +40,7 @@ from scripts.vlm_demo import (
     select_demo_route,
 )
 from scripts.sensor_manager import FrontCamera
+from scripts.event_sensors import DrivingEventSensors
 
 
 
@@ -268,44 +268,13 @@ def main():
     vehicle = None
     settings_changed = False
     obstacle = None
-    collision_sensor = None
-    lane_sensor = None
+
     front_camera = None
-    sensor_events = Queue()
+    event_sensors = None
+    
     collision_count = 0
     lane_invasion_count = 0
-    # sensor callback:
-    def on_collision(event):
-        location = event.transform.location
-        sensor_events.put_nowait({
-            "kind": "collision",
-            "frame": event.frame,
-            "timestamp": event.timestamp,
-            "position":{
-                "x": location.x,
-                "y": location.y,
-                "z": location.z
-            },
-            "object": event.other_actor.type_id
-        })
-    def on_lane_invasion(event):
-            location = event.transform.location
-            sensor_events.put_nowait({
-                "kind": "lane_invasion",
-                "frame": event.frame,
-                "timestamp": event.timestamp,
-                "markings":[
-                    str(marking.type)
-                    for marking in event.crossed_lane_markings
-                ],
-                "position":{
-                    "x": location.x,
-                    "y": location.y,
-                    "z": location.z
-                },
-            })
     
-
     try:
         settings = world.get_settings()
         settings.synchronous_mode = True
@@ -416,52 +385,15 @@ def main():
             raise RuntimeError(
                 "No suitable free spawn point found"
             )
+        event_sensors = DrivingEventSensors(
+            world,
+            vehicle,
+        )
 
-        # Spawn a collision  sensor
-        c_sensor_blueprint = world.get_blueprint_library().find(
-                        "sensor.other.collision"
-                    )
-        collision_sensor = world.try_spawn_actor(
-            c_sensor_blueprint,
-            carla.Transform(),
-            attach_to=vehicle
-        )
-        if collision_sensor is None:
-            raise RuntimeError("No collison sensor is spawn")
-        # Listen to event
-        collision_sensor.listen(on_collision)
-        
-        if collision_sensor.is_listening():
-            print("[COLLISION SENSOR] Listening \n")
-        
-
-        # Spawn a lane invasion sensor
-        l_i_sensor_blueprint = world.get_blueprint_library().find(
-            "sensor.other.lane_invasion"
-        )
-        lane_sensor = world.try_spawn_actor(
-            l_i_sensor_blueprint,
-            carla.Transform(),
-            attach_to=vehicle
-        )
-        if lane_sensor is None:
-            raise RuntimeError("No lane invasion sensor is spawn")
-        # Lane sensor listen
-        lane_sensor.listen(on_lane_invasion)
-        
-        if lane_sensor.is_listening():
-            print("[LANE SENSOR] Listening \n")
-        
         print(
-            f"[COLLISION SENSOR] id={collision_sensor.id} "
-            f"type={collision_sensor.type_id}"
+            "[EVENT SENSORS] "
+            "Collision and lane-invasion sensors attached"
         )
-
-        if collision_sensor.type_id != "sensor.other.collision":
-            raise RuntimeError(
-                f"Unexpected sensor type: {collision_sensor.type_id}"
-            )
-
         vehicle.set_autopilot(False)
         update_spectator(world, vehicle)
         
@@ -1603,17 +1535,20 @@ def main():
 
 
             world.tick()
-            while True:
-                try:
-                    record = sensor_events.get_nowait()
-                except Empty:
-                    break
+            for record in event_sensors.drain():
                 kind = record["kind"]
-                posision = record["position"]
+
                 if kind == "collision":
                     collision_count += 1
-                else:
+
+                elif kind == "lane_invasion":
                     lane_invasion_count += 1
+
+                else:
+                    raise RuntimeError(
+                        f"Unknown sensor event: {kind}"
+                    )
+
                 print(str(record))
 
             # P2.3C: Pace simulation for visual inspection.
@@ -2012,6 +1947,7 @@ def main():
             time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
+        # Close camera
         if front_camera is not None:
             last_frame = front_camera.buffer.latest()
 
@@ -2022,14 +1958,9 @@ def main():
                 )
 
             front_camera.close()
-        if collision_sensor is not None:
-            if collision_sensor.is_listening():
-                collision_sensor.stop()
-            collision_sensor.destroy()
-        if lane_sensor is not None:
-            if lane_sensor.is_listening():
-                lane_sensor.stop()
-            lane_sensor.destroy()
+        # Close collision and lane sensors
+        if event_sensors is not None:
+            event_sensors.close()
         if vehicle is not None:
             try:
                 vehicle.apply_control(
