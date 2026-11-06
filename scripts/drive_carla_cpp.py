@@ -36,6 +36,10 @@ from scripts.stop_logic import (
     next_stop_streak,
     should_start_terminal_brake,
 )
+from scripts.vlm_demo import (
+    load_vlm_maneuver,
+    select_demo_route,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
@@ -114,61 +118,6 @@ STOP_THRESHOLDS = StopThresholds(
     stable_speed_mps=STOP_STABLE_SPEED_MPS,
     error_tolerance_m=STOP_ERROR_TOLERANCE_M,
 )
-
-
-def load_vlm_maneuver(path: str) -> str:
-    """Load a recorded VLM decision; fail closed."""
-
-    try:
-        record = json.loads(
-            Path(path).read_text(encoding="utf-8")
-        )
-        decision = record["decision"]
-
-        if decision["valid"] is not True:
-            return "STOP"
-
-        maneuver = decision["maneuver"]
-
-        if maneuver not in {"KEEP_LANE", "STOP"}:
-            return "STOP"
-
-        return maneuver
-
-    except (OSError, ValueError, KeyError, TypeError):
-        return "STOP"
-
-
-# Demo route selection
-def select_demo_route(
-    reference: list,
-    maneuver: str,
-    obstacle_present: bool,
-) -> tuple[list, str]:
-    """Select a route for the recorded-decision demo."""
-
-    if len(reference) < 12:
-        raise ValueError("Route too short for demo")
-
-    if maneuver not in {"KEEP_LANE", "STOP"}:
-        raise ValueError("Unknown maneuver")
-
-    if obstacle_present:
-        # Simulator-ground-truth safety override:
-        # never continue toward the known parked actor.
-        if maneuver == "KEEP_LANE":
-            return (
-                reference[:DEMO_STOP_ENDPOINT_INDEX + 1],
-                "ORACLE_OBSTACLE_GUARD",
-            )
-
-    if maneuver == "STOP":
-        return (
-            reference[:DEMO_STOP_ENDPOINT_INDEX + 1],
-            "VLM_STOP",
-        )
-
-    return reference, "VLM_KEEP_LANE"
 
 
 def longitudinal_body_gap_m(ego, obstacle) -> float:
@@ -650,6 +599,7 @@ def main():
                 reference,
                 vlm_maneuver,
                 obstacle is not None,
+                stop_endpoint_index=DEMO_STOP_ENDPOINT_INDEX,
             )
 
             print(
