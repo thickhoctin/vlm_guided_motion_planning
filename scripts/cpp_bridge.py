@@ -110,7 +110,6 @@ def load_cpp_bridge(library_path: Path):
 
     library = ct.CDLL(str(library_path))
 
-    library = ct.CDLL(str(LIBRARY))
     
     library.vlm_carla_control_step_with_obstacle_decision.argtypes = [
         ct.POINTER(Observation),

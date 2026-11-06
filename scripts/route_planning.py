@@ -13,7 +13,7 @@ def build_reference(
         start,
         speed_mps,
         distance_m=50.0,
-        allow_junction=False
+        allow_junctions=False
 ):
     """Build a lane following reference"""
     location = start.transform.location
@@ -28,7 +28,7 @@ def build_reference(
 
         if not successors:
             break
-        if not allow_junction:
+        if not allow_junctions:
             if len(successors) != 1:
                 break
             next_wp = successors[0]

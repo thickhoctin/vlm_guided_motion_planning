@@ -30,6 +30,12 @@ from scripts.carla_runtime import (
     connect_or_launch_carla,
     update_spectator,
 )
+from scripts.stop_logic import (
+    StopThresholds,
+    should_capture_stop,
+    next_stop_streak,
+    should_start_terminal_brake,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
@@ -103,23 +109,12 @@ CARLA_FAST_STEER = (
     os.environ.get("CARLA_FAST_STEER", "0") == "1"
 )
 
+STOP_THRESHOLDS = StopThresholds(
+    buffer_m=STOP_BUFFER_M,
+    stable_speed_mps=STOP_STABLE_SPEED_MPS,
+    error_tolerance_m=STOP_ERROR_TOLERANCE_M,
+)
 
-def should_capture_stop(
-    vehicle_moved: bool,
-    speed_mps: float,
-    remaining_m: float,
-    target_speed_mps: float
-) -> bool:
-    return (
-        vehicle_moved
-        and math.isfinite(speed_mps)
-        and math.isfinite(remaining_m)
-        and math.isfinite(target_speed_mps)
-        and speed_mps < STOP_STABLE_SPEED_MPS
-        and abs(remaining_m - STOP_BUFFER_M)
-            <= STOP_ERROR_TOLERANCE_M
-        and 0.0 <= target_speed_mps <= 0.5
-    )
 
 def load_vlm_maneuver(path: str) -> str:
     """Load a recorded VLM decision; fail closed."""
@@ -143,54 +138,6 @@ def load_vlm_maneuver(path: str) -> str:
     except (OSError, ValueError, KeyError, TypeError):
         return "STOP"
 
-# Stable stop counter
-def next_stop_streak(
-    streak: int,
-    speed_mps: float,
-    target_speed_mps: float,
-    remaining_m: float,
-    vehicle_moved: bool
-) -> int:
-    # Never identify the initial stationary vehicle
-    # as a successful stop.
-    in_stop_zone = (
-        vehicle_moved
-        and target_speed_mps <= STOP_STABLE_SPEED_MPS
-        and remaining_m <= STOP_BUFFER_M + 1.0
-    )
-
-    # Require consecutive slow observations.
-    if in_stop_zone and speed_mps < STOP_STABLE_SPEED_MPS:
-        return streak + 1
-
-    return 0
-
-
-
-
-
-
-def should_start_terminal_brake(
-    vehicle_moved: bool,
-    target_speed_mps: float,
-    remaining_m: float,
-) -> bool:
-    # TODO 1:
-    # Reject nonfinite or negative target speeds.
-    if not math.isfinite(target_speed_mps) or target_speed_mps < 0.0:
-        return False
-    # TODO 2:
-    # Reject nonfinite or negative remaining distances.
-    if not math.isfinite(remaining_m) or remaining_m < 0.0:
-        return False
-    # TODO 3:
-    # Return True only if:
-    # - the vehicle has moved
-    # - target speed <= STOP_STABLE_SPEED_MPS
-    # - remaining distance <= STOP_BUFFER_M + 1.5
-    return (vehicle_moved 
-            and target_speed_mps <= STOP_STABLE_SPEED_MPS 
-            and remaining_m <= STOP_BUFFER_M + 1.5)
 
 # Demo route selection
 def select_demo_route(
@@ -1438,7 +1385,8 @@ def main():
                     vehicle_moved,
                     observed_speed,
                     command.remaining_distance_m,
-                    command.speed_mps
+                    command.speed_mps,
+                    thresholds=STOP_THRESHOLDS,
                 )
             ):
                 stop_captured = True
@@ -1470,7 +1418,8 @@ def main():
                 observed_speed,
                 command.speed_mps,
                 command.remaining_distance_m,
-                vehicle_moved
+                vehicle_moved,
+                thresholds=STOP_THRESHOLDS
             )
 
             max_stop_streak = max(
@@ -1653,7 +1602,8 @@ def main():
                 and should_start_terminal_brake(
                     vehicle_moved,
                     command.speed_mps,
-                    command.remaining_distance_m
+                    command.remaining_distance_m,
+                    thresholds=STOP_THRESHOLDS,
                 )
             ):
                 terminal_brake_active = True
