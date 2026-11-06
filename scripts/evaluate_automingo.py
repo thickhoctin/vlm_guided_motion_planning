@@ -142,13 +142,13 @@ def main():
     yes_no_total = 0
 
     with output_path.open("w", encoding="utf-8") as output_file:
-        for i in range(validation):
+        for i in range(len(validation)):
             record = validation[i]
             converation = convert_automingo_to_conversation(
                 record,
                 frame_keys=frame_keys,
             )
-            user_message = converation["message"][0]
+            user_message = converation["messages"][0]
             expected = record["ground_truth_answer"]
             expected_normalized = normalize_answer(expected)
 
