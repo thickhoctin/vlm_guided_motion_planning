@@ -117,7 +117,7 @@ def build_training_config(
     load_best_model_at_end=True,
 ):
     return SFTConfig(
-        output_dir=TRAINING_OUTPUT_DIR,
+        output_dir=output_dir,
 
         # Full training run
         num_train_epochs=num_train_epochs,
@@ -148,7 +148,7 @@ def build_training_config(
 
         # Checkpoints
         save_strategy=save_strategy,
-        save_steps=200,
+        save_steps=save_steps,
         save_total_limit=2,
         load_best_model_at_end=load_best_model_at_end,
         metric_for_best_model="eval_loss",

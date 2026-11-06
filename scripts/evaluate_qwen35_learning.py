@@ -16,7 +16,7 @@ from scripts.prepare_driving_vqa import (
     split_records_by_image,
 )
 @torch.inference_mode()
-def generated_answer(model, processor, user_message):
+def generated_answer(model, processor, user_message, max_new_tokens=128):
     
     inputs = processor.apply_chat_template(
         [user_message],
@@ -28,7 +28,7 @@ def generated_answer(model, processor, user_message):
     inputs = inputs.to("cuda")
     output_ids = model.generate(
         **inputs,
-        max_new_tokens=128,
+        max_new_tokens=max_new_tokens,
         do_sample=False,
         eos_token_id=processor.tokenizer.convert_tokens_to_ids(
             "<|im_end|>"
