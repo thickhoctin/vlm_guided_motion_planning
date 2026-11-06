@@ -50,7 +50,10 @@ def generated_answer(model, processor, user_message, max_new_tokens=128):
 
 def main():
     # adapter_path = Path(ADAPTER_DIR)
-    adapter_path = Path("outputs/qwen35_driving_lora_v1")
+    # adapter_path = Path("outputs/qwen35_driving_lora_v1")
+    adapter_path = Path(
+    "outputs/qwen35_automingo_5frames_v1_lora"
+)
 
     if not (adapter_path / "adapter_config.json").is_file():
         raise FileNotFoundError(
@@ -79,11 +82,16 @@ def main():
     train_examples, val_examples = prepare_datasets()
     baseline_correct = 0
     lora_correct = 0
-    num_eval_examples = -1
+    num_eval_examples = None
     lora_tp = 0
     lora_fp = 0
     lora_fn = 0
-    for i, example in enumerate(val_examples[:num_eval_examples]):
+    eval_examples = (
+        val_examples
+        if num_eval_examples is None
+        else val_examples[:num_eval_examples]
+    )
+    for i, example in enumerate(eval_examples):
         user_message = example["messages"][0]
 
         expected_response = example["messages"][1]["content"][0]["text"]
@@ -110,7 +118,7 @@ def main():
         print("Baseline:", baseline, "Finished:", baseline_finished,)
         print("LoRA:", lora, "Finished:", lora_finished,)
 
-    total = len(val_examples[:num_eval_examples])
+    total = len(eval_examples)
 
     baseline_accuracy = baseline_correct / total
     lora_accuracy = lora_correct / total
