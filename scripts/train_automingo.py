@@ -79,8 +79,22 @@ def main():
     parser.add_argument(
         "--resume", action="store_true"
     )
+    parser.add_argument(
+        "--experiment-name", type=str, default=None
+    )
+    parser.add_argument(
+        "--initial-adapter", type=Path, default=None
+    )
+    parser.add_argument(
+        "--learning-rate", type=float, default=1e-4
+    )
+    parser.add_argument(
+        "--save-each-epoch", action="store_true"
+    )
 
     args = parser.parse_args()
+    if not 0 < args.learning_rate < 1:
+        parser.error("--learning-rate must be between 0 and 1")
 
     if args.epochs < 1:
         parser.error("--epochs must be positive")
@@ -89,10 +103,13 @@ def main():
         parser.error("--smoke and --resume cannot be combined")
 
     # Keep experiment outputs separate from DrivingVQA.
-    experiment_name = f"qwen35_automingo_{args.frames}frames_v1"
+    experiment_name = (
+        args.experiment_name
+        or f"qwen35_automingo_{args.frames}frames_v1"
+    )
 
-    if args.smoke:
-        experiment_name += "_smoke"
+    # if args.smoke:
+    #     experiment_name += "_smoke"
 
     adapter_dir = Path(
         f"outputs/{experiment_name}_lora"
@@ -100,6 +117,24 @@ def main():
     training_output_dir = (
         f"outputs/{experiment_name}_training"
     )
+    if args.initial_adapter is not None:
+        if not (args.initial_adapter / "adapter_config.json").is_file():
+            raise FileNotFoundError(
+                f"Source adapter missing: {args.initial_adapter}"
+            )
+
+        if args.initial_adapter.resolve() == adapter_dir.resolve():
+            raise ValueError("Source and output adapters must differ")
+
+    if not args.resume:
+        for path in (Path(training_output_dir), adapter_dir):
+            if path.exists() and any(path.iterdir()):
+                raise FileExistsError(
+                    f"Output directory already contains files: {path}"
+                )
+    else:
+        if not list(Path(training_output_dir).glob("checkpoint-*")):
+            raise FileNotFoundError("No training checkpoint to resume")
 
     frame_keys = FRAME_MODES[args.frames]
 
@@ -116,17 +151,23 @@ def main():
         max_train_examples=train_limit,
         max_val_examples=val_limit,
     )
-
+    # Schedule
+    schedule = (
+        "no" if args.smoke
+        else "epoch" if args.save_each_epoch
+        else "steps"
+    )
     # The smoke test uses two optimizer steps,
     # without evaluation/checkpoint scheduling.
     training_args = build_training_config(
         output_dir=training_output_dir,
         num_train_epochs=args.epochs,
         max_steps=2 if args.smoke else -1,
-        eval_strategy="no" if args.smoke else "steps",
-        save_strategy="no" if args.smoke else "steps",
+        eval_strategy=schedule,
+        save_strategy=schedule,
         eval_steps=400,
         save_steps=400,
+        save_total_limit=3 if args.save_each_epoch else 2,
         load_best_model_at_end=not args.smoke,
     )
 
@@ -136,6 +177,7 @@ def main():
         val_examples,
         training_args=training_args,
         adapter_dir=adapter_dir,
+        initial_adapter_dir=args.initial_adapter,
         resume_from_checkpoint=True if args.resume else None,
     )
 
