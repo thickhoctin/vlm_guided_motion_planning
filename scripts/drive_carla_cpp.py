@@ -41,7 +41,9 @@ from scripts.vlm_demo import (
 )
 from scripts.sensor_manager import FrontCamera
 from scripts.event_sensors import DrivingEventSensors
-
+from scripts.transfuser_observation import (
+    TransfuserShadowRecorder,
+)
 
 
 
@@ -107,6 +109,9 @@ VLM_DECISION_PATH = os.environ.get("VLM_DECISION_PATH")
 VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
 CAMERA_CAPTURE_ENABLED = (
     os.environ.get("CAMERA_CAPTURE_ENABLED", "0") == "1"
+)
+TF_SHADOW_RECORD = (
+    os.environ.get("TF_SHADOW_RECORD", "0") == "1"
 )
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
 DEMO_OBSTACLE_INDEX = 6 # 12m ahead
@@ -274,6 +279,8 @@ def main():
     
     collision_count = 0
     lane_invasion_count = 0
+
+    tf_shadow_recorder = None
     
     try:
         settings = world.get_settings()
@@ -411,7 +418,7 @@ def main():
             f"[EXPERIMENT] planner_mode={PLANNER_MODE} "
             f"accel_policy={ACKERMANN_ACCEL_POLICY}"
         )
-        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED:
+        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD:
             front_camera = FrontCamera(
                 world,
                 vehicle,
@@ -810,7 +817,27 @@ def main():
                 )
 
             print("[TURN ROUTE] Green route drawn in CARLA")
-        
+        if TF_SHADOW_RECORD:
+            if front_camera is None:
+                raise RuntimeError("Front camera required for TransFuser")
+
+            run_name = (
+                f"run_{int(time.time() * 1000)}_{os.getpid()}"
+            )
+
+            tf_shadow_recorder = TransfuserShadowRecorder(
+                run_dir=(
+                    ROOT / "outputs" / "transfuser_shadow" / run_name
+                ),
+                reference_route=reference,
+                start_frame_id=world.get_snapshot().frame,
+                sim_dt_s=DT,
+                sample_every_frames=10,
+                past_offset_frames=20,
+                rear_axle_offset_m=rear_axle_offset_m,
+            )
+
+            print("[TF SHADOW] Observation recorder initialized")
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -1534,7 +1561,36 @@ def main():
                     )
 
 
-            world.tick()
+            driven_frame = world.tick()
+            if (
+                tf_shadow_recorder is not None
+                and tf_shadow_recorder.due(driven_frame)
+            ):
+                snapshot = world.get_snapshot()
+
+                if snapshot.frame != driven_frame:
+                    print("[TF SHADOW] Skipped: frame mismatch")
+                else:
+                    ego_pose = vehicle.get_transform()
+                    ego_velocity = vehicle.get_velocity()
+
+                    status = tf_shadow_recorder.capture(
+                        buffer=front_camera.buffer,
+                        frame_id=driven_frame,
+                        timestamp_s=snapshot.timestamp.elapsed_seconds,
+                        actor_x_m=ego_pose.location.x,
+                        actor_y_m=ego_pose.location.y,
+                        yaw_deg=ego_pose.rotation.yaw,
+                        speed_mps=math.hypot(
+                            ego_velocity.x,
+                            ego_velocity.y,
+                        ),
+                    )
+
+                    print(
+                        f"[TF SHADOW] frame={driven_frame} "
+                        f"status={status}"
+                    )
             for record in event_sensors.drain():
                 kind = record["kind"]
 
@@ -1947,6 +2003,9 @@ def main():
             time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
+        # Close shadow recorder
+        if tf_shadow_recorder is not None:
+            tf_shadow_recorder.close()
         # Close camera
         if front_camera is not None:
             last_frame = front_camera.buffer.latest()
