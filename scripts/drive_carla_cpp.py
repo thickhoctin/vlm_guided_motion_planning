@@ -44,7 +44,10 @@ from scripts.event_sensors import DrivingEventSensors
 from scripts.transfuser_observation import (
     TransfuserShadowRecorder,
 )
-
+from scripts.control_actuator import (
+    ActuationSettings,
+    apply_drive_command,
+)
 
 
 
@@ -138,6 +141,13 @@ STOP_THRESHOLDS = StopThresholds(
     buffer_m=STOP_BUFFER_M,
     stable_speed_mps=STOP_STABLE_SPEED_MPS,
     error_tolerance_m=STOP_ERROR_TOLERANCE_M,
+)
+ACTUATION_SETTINGS = ActuationSettings(
+    accel_policy=ACKERMANN_ACCEL_POLICY,
+    stable_speed_mps=STOP_STABLE_SPEED_MPS,
+    fixed_stop_accel_mps2=FIXED_STOP_ACCEL_LIMIT_MPS2,
+    terminal_brake_fraction=TERMINAL_BRAKE_FRACTION,
+    fast_steer=bool(TURN_DEMO) and CARLA_FAST_STEER,
 )
 
 
@@ -1464,22 +1474,6 @@ def main():
                         "Shadow planning failed"
                     )
 
-            
-            # Experiment A keeps the exact old behavior.
-            ackermann_acceleration = (
-                command.acceleration_mps2
-            )
-
-            # Experiment B changes only the acceleration
-            # magnitude when the requested speed is zero.
-            if (
-                ACKERMANN_ACCEL_POLICY == "fixed_stop"
-                and command.speed_mps <= STOP_STABLE_SPEED_MPS
-            ):
-                ackermann_acceleration = (
-                    FIXED_STOP_ACCEL_LIMIT_MPS2
-                )
-
             # Record the C++ tracking metrics
             cross_track_errors.append(command.cross_track_error_m)
 
@@ -1518,49 +1512,19 @@ def main():
                     f"brake={TERMINAL_BRAKE_FRACTION:.2f}"
                 )
 
-            if terminal_brake_active:
-                # Direct actuator authority:
-                # no simultaneous Ackermann command.
-                vehicle.apply_control(
-                    carla.VehicleControl(
-                        throttle=0.0,
-                        brake=TERMINAL_BRAKE_FRACTION,
-                        steer=terminal_brake_steer,
-                        hand_brake=False,
-                        reverse=False
-                    )
-                )
+            # New control block:
+            actuation_mode = apply_drive_command(
+                vehicle,
+                command,
+                carla_api=carla,
+                settings=ACTUATION_SETTINGS,
+                terminal_brake_active=terminal_brake_active,
+                terminal_brake_steer=terminal_brake_steer,
+                pid_backend=pid_backend,
+            )
+
+            if actuation_mode == "direct_terminal":
                 terminal_brake_ticks += 1
-
-            else:
-                if pid_backend is not None:
-                    # C++ owns the speed envelope/diagnostics; its
-                    # Pure Pursuit steering is NOT applied in PID mode.
-                    pid_control = pid_backend.run_step(command.speed_mps)
-                    vehicle.apply_control(pid_control)
-                    if step % 100 == 0:
-                        print(
-                            f"[PID CONTROL] step={step} "
-                            f"speed_cap={command.speed_mps:.3f}m/s "
-                            f"steer_norm={pid_control.steer:+.3f} "
-                            f"throttle={pid_control.throttle:.3f} "
-                            f"brake={pid_control.brake:.3f} "
-                            f"route_done={pid_backend.done}"
-                        )
-                else:
-                    # Preserve the original baseline behavior.
-                    vehicle.apply_ackermann_control(
-                        carla.VehicleAckermannControl(
-                            steer=command.steer_rad_right,
-                            steer_speed=( 0.0 if TURN_DEMO and CARLA_FAST_STEER else
-                            command.steer_speed_radps),
-                            speed=command.speed_mps,
-                            acceleration=ackermann_acceleration,
-                            jerk=0.0
-                        )
-                    )
-
-
             driven_frame = world.tick()
             if (
                 tf_shadow_recorder is not None
