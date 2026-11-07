@@ -1586,11 +1586,11 @@ def main():
                             ego_velocity.y,
                         ),
                     )
-
-                    print(
-                        f"[TF SHADOW] frame={driven_frame} "
-                        f"status={status}"
-                    )
+                    if status != "queued" and (LOG_VERBOSE or step % 100 == 0):
+                        print(
+                            f"[TF SHADOW] frame={driven_frame} "
+                            f"status={status}"
+                        )
             for record in event_sensors.drain():
                 kind = record["kind"]
 
