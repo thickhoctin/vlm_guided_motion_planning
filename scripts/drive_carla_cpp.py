@@ -57,6 +57,7 @@ from scripts.drive_metrics import (
     TerminalBrakeStats,
     format_drive_report,
     longitudinal_body_gap_m,
+    SteeringMetricsAccumulator,
 )
 
 
@@ -665,26 +666,7 @@ def main():
         drive_start_wall = time.perf_counter()
 
         # Tracking evaluation
-        cross_track_errors = []
-        stop_success = False
-
-        # Observe the planner
-        planner_applied_steps = 0
-        controller_steps = 0
-
-        # Steering stability metrics
-        previous_command_steer = None
-        previous_wheel_steer = None
-        previous_control_source = None
-
-        max_command_step_rad = 0.0
-        max_wheel_step_rad = 0.0
-        max_command_feedback_error_rad = 0.0
-
-        sum_command_step_squared = 0.0
-        command_step_count = 0
-        control_source_switches = 0
-
+        steering_metrics = SteeringMetricsAccumulator()
         # Longitudinal dianostics
         longitudinal_counts = [0] * 5
         previous_longitudinal_status = None
@@ -1390,7 +1372,11 @@ def main():
             )
             previous_wheel_steer = steering_right
             previous_control_source = source
-
+            feedback_error = steering_metrics.record_steering(
+                command_steer_rad=command.steer_rad_right,
+                wheel_steer_rad=steering_right,
+                planner_applied=(command.planner_control_applied == 1),
+            )
             if step % 10 ==0 and LOG_VERBOSE:
                 print(
                     f"[STEERING] step={step:03d} "
@@ -1398,12 +1384,7 @@ def main():
                     f"feedback={steering_right:+.4f} "
                     f"error={feedback_error:.4f}rad"
                 )
-            # P2.3D.3A - Monitor steering authority.
-            controller_steps += 1
-
-            if command.planner_control_applied == 1:
-                planner_applied_steps += 1
-
+            
             if step % 10 ==0 and LOG_VERBOSE:
                 source = (
                     "PLANNER"
@@ -1453,7 +1434,7 @@ def main():
                     )
 
             # Record the C++ tracking metrics
-            cross_track_errors.append(command.cross_track_error_m)
+            steering_metrics.record_cte(command.cross_track_error_m)
 
             # CONTROL CARLA, DECIDED DO DO IT DIRECTLY OR USE ACKERMANN
             # Decide once whether to start terminal braking.
@@ -1785,20 +1766,9 @@ def main():
             )
 
         report = DriveReport(
-            steering=SteeringStats(
-                cross_track_errors=cross_track_errors,
-                max_command_step_rad=max_command_step_rad,
-                sum_command_step_squared=sum_command_step_squared,
-                command_step_count=command_step_count,
-                max_wheel_step_rad=max_wheel_step_rad,
-                max_command_feedback_error_rad=(
-                    max_command_feedback_error_rad
-                ),
-                control_source_switches=control_source_switches,
+            steering=steering_metrics.snapshot(
                 steering_rate_radps=STEERING_RATE_RADPS,
                 dt_s=DT,
-                planner_applied_steps=planner_applied_steps,
-                controller_steps=controller_steps,
             ),
             longitudinal=LongitudinalStats(
                 stop_success=stop_success,

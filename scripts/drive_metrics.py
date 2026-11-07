@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import sqrt
 from typing import Mapping, Sequence
 
@@ -72,6 +72,82 @@ class DriveReport:
     route: RouteStats
     shadow: ShadowDecisionStats | None = None
     terminal_brake: TerminalBrakeStats | None = None
+
+@dataclass
+class SteeringMetricsAccumulator:
+    """Collect steering diagnostics without controlling the vehicle."""
+
+    cross_track_errors: list[float] = field(default_factory=list)
+    previous_command_steer: float | None = None
+    previous_wheel_steer: float | None = None
+    previous_control_source: str | None = None
+
+    max_command_step_rad: float = 0.0
+    max_wheel_step_rad: float = 0.0
+    max_command_feedback_error_rad: float = 0.0
+    sum_command_step_squared: float = 0.0
+    command_step_count: int = 0
+    control_source_switches: int = 0
+    planner_applied_steps: int = 0
+    controller_steps: int = 0
+    
+    def record_steering(self, command_steer_rad: float, wheel_steer_rad: float, planner_applied: bool,) -> float:
+        """Record one controller evaluation; return command-feedback error."""
+        error = abs(command_steer_rad - wheel_steer_rad)
+        self.max_command_feedback_error_rad = max(
+            self.max_command_feedback_error_rad, error
+        )
+
+        if self.previous_command_steer is not None:
+            delta = command_steer_rad - self.previous_command_steer
+            self.max_command_step_rad = max(
+                self.max_command_step_rad, abs(delta)
+            )
+            self.sum_command_step_squared += delta * delta
+            self.command_step_count += 1
+
+        if self.previous_wheel_steer is not None:
+            wheel_delta = wheel_steer_rad - self.previous_wheel_steer
+            self.max_wheel_step_rad = max(
+                self.max_wheel_step_rad, abs(wheel_delta)
+            )
+
+        source = "PLANNER" if planner_applied else "PURE_PURSUIT"
+        if (
+            self.previous_control_source is not None
+            and source != self.previous_control_source
+        ):
+            self.control_source_switches += 1
+
+        self.previous_command_steer = command_steer_rad
+        self.previous_wheel_steer = wheel_steer_rad
+        self.previous_control_source = source
+        self.controller_steps += 1
+        if planner_applied:
+            self.planner_applied_steps += 1
+
+        return error
+
+    def record_cte(self, cross_track_error_m: float) -> None:
+        self.cross_track_errors.append(cross_track_error_m)
+
+    def snapshot(self, *, steering_rate_radps: float, dt_s: float) -> SteeringStats:
+        """Return a report snapshot unaffected by later measurements."""
+        return SteeringStats(
+            cross_track_errors=tuple(self.cross_track_errors),
+            max_command_step_rad=self.max_command_step_rad,
+            sum_command_step_squared=self.sum_command_step_squared,
+            command_step_count=self.command_step_count,
+            max_wheel_step_rad=self.max_wheel_step_rad,
+            max_command_feedback_error_rad=(
+                self.max_command_feedback_error_rad
+            ),
+            control_source_switches=self.control_source_switches,
+            steering_rate_radps=steering_rate_radps,
+            dt_s=dt_s,
+            planner_applied_steps=self.planner_applied_steps,
+            controller_steps=self.controller_steps,
+        )
 
 def longitudinal_body_gap_m(ego, obstacle) ->float:
     """Front to rear body gap"""
@@ -198,3 +274,4 @@ def format_drive_report(report: DriveReport)->list[str]:
     if route.obstacle_gap_m is not None:
         lines.append(f"[OBSTACLE CLEARANCE] longitudinal_gap={route.obstacle_gap_m:.3f}m")
     return lines
+
