@@ -48,6 +48,16 @@ from scripts.control_actuator import (
     ActuationSettings,
     apply_drive_command,
 )
+from scripts.drive_metrics import (
+    DriveReport,
+    SteeringStats,
+    LongitudinalStats,
+    RouteStats,
+    ShadowDecisionStats,
+    TerminalBrakeStats,
+    format_drive_report,
+    longitudinal_body_gap_m,
+)
 
 
 
@@ -56,9 +66,7 @@ from scripts.control_actuator import (
 
 
 
-
-
-
+# Const
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
 
@@ -149,36 +157,6 @@ ACTUATION_SETTINGS = ActuationSettings(
     terminal_brake_fraction=TERMINAL_BRAKE_FRACTION,
     fast_steer=bool(TURN_DEMO) and CARLA_FAST_STEER,
 )
-
-
-def longitudinal_body_gap_m(ego, obstacle) -> float:
-    """Approximate front-to-rear gap along ego's heading.
-
-    Intended for our straight-lane CARLA demo.
-    """
-    ego_transform = ego.get_transform()
-    obstacle_transform = obstacle.get_transform()
-
-    forward = ego_transform.get_forward_vector()
-
-    ego_vertices = ego.bounding_box.get_world_vertices(
-        ego_transform
-    )
-    obstacle_vertices = (
-        obstacle.bounding_box.get_world_vertices(
-            obstacle_transform
-        )
-    )
-
-    def project(point):
-        return point.x * forward.x + point.y * forward.y
-
-    ego_front = max(project(v) for v in ego_vertices)
-    obstacle_rear = min(
-        project(v) for v in obstacle_vertices
-    )
-
-    return obstacle_rear - ego_front
 
 
 def main():
@@ -1765,197 +1743,94 @@ def main():
                         )
                     )
                 )
-
-        final_location = vehicle.get_location()
-        
-        if OBSTACLE_SHADOW:
-            summary = " ".join(
-                f"{name}={obstacle_decision_counts[code]}"
-                for code, name in obstacle_decision_names.items()
-            )
-
-            print(f"[OBSTACLE DECISION METRICS] {summary}")
-            risk_summary = " ".join(
-                f"{name}={stop_risk_counts[code]}"
-                for code, name in stop_risk_names.items()
-            )
-
-            print(f"[STOP RISK METRICS] {risk_summary}")
-
-            if (
-                first_brake_required_step is not None
-                and first_planner_stop_step is not None
-            ):
-                lead_time_s = (
-                    first_planner_stop_step
-                    - first_brake_required_step
-                ) * DT
-
-                print(
-                    f"[EARLY DETECTION] "
-                    f"risk_step={first_brake_required_step} "
-                    f"planner_stop_step={first_planner_stop_step} "
-                    f"lead_time={lead_time_s:.2f}s"
-                )
-            else:
-                print(
-                    "[EARLY DETECTION] "
-                    "Comparison unavailable: one or both "
-                    "transitions did not occur"
-                )
-
-        # P2.3C: Summarize tracking performance.
-        if cross_track_errors:
-            rmse = math.sqrt(
-                sum(e * e for e in cross_track_errors)
-                / len(cross_track_errors)
-            )
-
-            max_error = max(
-                abs(e) for e in cross_track_errors
-            )
-
-            print(f"[METRICS] CTE RMSE: {rmse:.3f} m")
-            print(f"[METRICS] Max |CTE|: {max_error:.3f} m")
-        
-        rms_command_step_rad = math.sqrt(
-            sum_command_step_squared
-            / max(1, command_step_count)
-        )
-
-        print(
-            "[METRICS] Max command step: "
-            f"{max_command_step_rad:.5f} rad"
-        )
-
-        print(
-            "[METRICS] RMS command step: "
-            f"{rms_command_step_rad:.5f} rad"
-        )
-
-        print(
-            "[METRICS] Max physical wheel step: "
-            f"{max_wheel_step_rad:.5f} rad"
-        )
-
-        print(
-            "[METRICS] Max command-feedback difference: "
-            f"{max_command_feedback_error_rad:.5f} rad"
-        )
-
-        print(
-            "[METRICS] Controller-source switches: "
-            f"{control_source_switches}"
-        )
-
-        print(
-            "[METRICS] Configured per-tick rate bound: "
-            f"{STEERING_RATE_RADPS * DT:.5f} rad"
-        )
-
-        print(f"[METRICS] Controlled stop: {stop_success}")
-        print(
-            f"[METRICS] Planner steering applied: "
-            f"{planner_applied_steps}/{controller_steps} steps"
-        )        
-        print(
-            "[METRICS] Longitudinal decisions "
-            f"not_evaluated={longitudinal_counts[0]} "
-            f"accepted={longitudinal_counts[1]} "
-            f"rejected={longitudinal_counts[2]} "
-            f"no_candidate={longitudinal_counts[3]} "
-            f"error={longitudinal_counts[4]}"
-        )
-        
-        print(
-            "[METRICS] Stable stop: "
-            f"{stop_stable}"
-        )
-
-        print(
-            "[METRICS] Longest stop streak: "
-            f"{max_stop_streak} ticks"
-        )
-
-        print(
-            "[METRICS] Severe acceleration ticks: "
-            f"{severe_accel_ticks}"
-        )
-
-        print(
-            "[METRICS] Throttle while target zero: "
-            f"{zero_target_throttle_ticks} ticks"
-        )
-        
-        print(
-            "[FSM METRICS] "
-            f"transitions={fsm_transitions} "
-            f"restricted_ticks={fsm_restricted_ticks} "
-            f"premature_zero_ticks="
-            f"{fsm_premature_zero_ticks} "
-            f"max_speed_reduction="
-            f"{fsm_max_speed_reduction:.3f} "
-            f"errors={fsm_errors}"
-        )
-
-
-        if measured_accel_count:
-            print(
-                "[METRICS] Measured acceleration range: "
-                f"{min_measured_accel:+.3f} to "
-                f"{max_measured_accel:+.3f} m/s^2"
-            )
-        print(
-            f"[ROUTE METRICS] "
-            f"distance_traveled={distance_traveled_m:.2f}m "
-            f"planned_length={route_length_m(reference):.2f}m"
-        )
-        print(
-            f'[PID SAFETY SUMMARY] '
-            f'collision events={collision_count} '
-            f'lane invasion events={lane_invasion_count}'
-        )
-
-        # Existing code continues here.
+        # Build the final metrics report.
         final_location = vehicle.get_location()
 
-        displacement = math.hypot(
+        displacement_m = math.hypot(
             final_location.x - initial_location.x,
-            final_location.y - initial_location.y
+            final_location.y - initial_location.y,
         )
-        
+
+        obstacle_gap_m = (
+            longitudinal_body_gap_m(vehicle, obstacle)
+            if obstacle is not None
+            else None
+        )
+
+        shadow_stats = None
+        if OBSTACLE_SHADOW:
+            shadow_stats = ShadowDecisionStats(
+                obstacle_decision_names=obstacle_decision_names,
+                obstacle_decision_counts=obstacle_decision_counts,
+                stop_risk_names=stop_risk_names,
+                stop_risk_counts=stop_risk_counts,
+                first_brake_required_step=first_brake_required_step,
+                first_planner_stop_step=first_planner_stop_step,
+                dt_s=DT,
+            )
+
+        brake_stats = None
         if terminal_brake_active:
-            terminal_distance = (
-                terminal_brake_start_location.distance(
-                    vehicle.get_location()
-                )
+            brake_stats = TerminalBrakeStats(
+                start_speed_mps=terminal_brake_start_speed,
+                start_remaining_m=terminal_brake_start_remaining,
+                distance_m=terminal_brake_start_location.distance(
+                    final_location
+                ),
+                ticks=terminal_brake_ticks,
+                min_accel_mps2=terminal_min_accel,
+                severe_ticks=terminal_severe_ticks,
+                positive_throttle_ticks=terminal_positive_throttle_ticks,
+                stop_success=stop_success,
             )
 
-            print(
-                f"[BRAKE SUMMARY] "
-                f"start_speed={terminal_brake_start_speed:.3f} "
-                f"start_remaining="
-                f"{terminal_brake_start_remaining:.3f} "
-                f"distance={terminal_distance:.3f} "
-                f"ticks={terminal_brake_ticks} "
-                f"min_accel={terminal_min_accel:+.3f} "
-                f"severe_ticks={terminal_severe_ticks} "
-                f"positive_throttle_ticks="
-                f"{terminal_positive_throttle_ticks} "
-                f"stop_success={stop_success}"
-            )
+        report = DriveReport(
+            steering=SteeringStats(
+                cross_track_errors=cross_track_errors,
+                max_command_step_rad=max_command_step_rad,
+                sum_command_step_squared=sum_command_step_squared,
+                command_step_count=command_step_count,
+                max_wheel_step_rad=max_wheel_step_rad,
+                max_command_feedback_error_rad=(
+                    max_command_feedback_error_rad
+                ),
+                control_source_switches=control_source_switches,
+                steering_rate_radps=STEERING_RATE_RADPS,
+                dt_s=DT,
+                planner_applied_steps=planner_applied_steps,
+                controller_steps=controller_steps,
+            ),
+            longitudinal=LongitudinalStats(
+                stop_success=stop_success,
+                longitudinal_counts=longitudinal_counts,
+                stop_stable=stop_stable,
+                max_stop_streak=max_stop_streak,
+                severe_accel_ticks=severe_accel_ticks,
+                zero_target_throttle_ticks=zero_target_throttle_ticks,
+                fsm_transitions=fsm_transitions,
+                fsm_restricted_ticks=fsm_restricted_ticks,
+                fsm_premature_zero_ticks=fsm_premature_zero_ticks,
+                fsm_max_speed_reduction=fsm_max_speed_reduction,
+                fsm_errors=fsm_errors,
+                measured_accel_count=measured_accel_count,
+                min_measured_accel=min_measured_accel,
+                max_measured_accel=max_measured_accel,
+            ),
+            route=RouteStats(
+                distance_traveled_m=distance_traveled_m,
+                planned_length_m=route_length_m(reference),
+                collision_count=collision_count,
+                lane_invasion_count=lane_invasion_count,
+                displacement_m=displacement_m,
+                obstacle_gap_m=obstacle_gap_m,
+            ),
+            shadow=shadow_stats,
+            terminal_brake=brake_stats,
+        )
 
+        for line in format_drive_report(report):
+            print(line)
 
-        print(f"Vehicle displacement: {displacement:.2f} m")
-        if obstacle is not None:
-            gap = longitudinal_body_gap_m(
-                vehicle, obstacle
-            )
-
-            print(
-                f"[OBSTACLE CLEARANCE] "
-                f"longitudinal_gap={gap:.3f}m"
-            )
         if stop_success:
             print(
                 f"[VIEW] Tesla stopped. "
