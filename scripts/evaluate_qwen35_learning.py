@@ -1,6 +1,6 @@
 import unsloth
 import torch
-
+import argparse
 from pathlib import Path
 from unsloth import FastVisionModel
 from scripts.train_qwen35_learning import (
@@ -51,9 +51,15 @@ def generated_answer(model, processor, user_message, max_new_tokens=128):
 def main():
     # adapter_path = Path(ADAPTER_DIR)
     # adapter_path = Path("outputs/qwen35_driving_lora_v1")
-    adapter_path = Path(
-        "outputs/qwen35_automingo_to_driving_3ep_v1_lora"
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--adapter",
+        type=Path,
+        default=Path("outputs/qwen35_driving_lora_v2"),
     )
+    args = parser.parse_args()
+
+    adapter_path = args.adapter
 
     if not (adapter_path / "adapter_config.json").is_file():
         raise FileNotFoundError(
