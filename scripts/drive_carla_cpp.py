@@ -58,6 +58,7 @@ from scripts.drive_metrics import (
     format_drive_report,
     longitudinal_body_gap_m,
     SteeringMetricsAccumulator,
+    LongitudinalMetricsAccumulator,
 )
 
 
@@ -668,12 +669,9 @@ def main():
         # Tracking evaluation
         steering_metrics = SteeringMetricsAccumulator()
         # Longitudinal dianostics
-        longitudinal_counts = [0] * 5
-        previous_longitudinal_status = None
+        longitudinal_metrics = LongitudinalMetricsAccumulator()
 
-        min_measured_accel = float("inf")
-        max_measured_accel = -float("inf")
-        measured_accel_count = 0
+        
 
         # Stable stop dianostics:        
         stop_stable = False
@@ -687,9 +685,6 @@ def main():
         capture_remaining_m = None
         capture_location = None
         hold_steer_norm = 0.0
-
-        severe_accel_ticks = 0
-        zero_target_throttle_ticks = 0
         
         fsm_state = LongitudinalState(
             0,   # Cruise
@@ -1169,7 +1164,7 @@ def main():
                 )
 
                 if fsm_status != 0:
-                    fsm_errors += 1
+                    longitudinal_metrics.record_fsm_error()
                     print(
                         f"[FSM ERROR] step={step:03d} "
                         f"status={fsm_status}"
@@ -1183,39 +1178,17 @@ def main():
                     # Save the returned state for the next tick.
                     fsm_state = next_fsm_state
 
-                    if fsm_state.phase != previous_phase:
-                        fsm_transitions += 1
-
-                    # This is how much the FSM would
-                    # reduce the original target.
-                    speed_reduction = max(
-                        0.0,
-                        command.speed_mps
-                        - fsm_state.max_allowed_speed_mps
+                    speed_reduction, premature_zero = (
+                        longitudinal_metrics.record_fsm_step(
+                            previous_phase=previous_phase,
+                            new_phase=fsm_state.phase,
+                            requested_speed_mps=command.speed_mps,
+                            allowed_speed_mps=fsm_state.max_allowed_speed_mps,
+                            remaining_distance_m=command.remaining_distance_m,
+                            stop_buffer_m=STOP_BUFFER_M,
+                            stop_error_tolerance_m=STOP_ERROR_TOLERANCE_M,
+                        )
                     )
-
-                    if speed_reduction > 1e-6:
-                        fsm_restricted_ticks += 1
-
-                    fsm_max_speed_reduction = max(
-                        fsm_max_speed_reduction,
-                        speed_reduction
-                    )
-
-                    # Warn if the FSM reaches zero speed
-                    # before the final stopping tolerance.
-                    premature_zero = (
-                        fsm_state.phase == 1
-                        and fsm_state.max_allowed_speed_mps
-                            <= 1e-6
-                        and command.remaining_distance_m
-                            > STOP_BUFFER_M
-                            + STOP_ERROR_TOLERANCE_M
-                    )
-
-                    if premature_zero:
-                        fsm_premature_zero_ticks += 1
-
                     if (
                         (step % 10 == 0 and LOG_VERBOSE)
                         or fsm_state.phase != previous_phase
@@ -1328,7 +1301,9 @@ def main():
                 command.planner_longitudinal_status
             )
 
-            longitudinal_counts[longitudinal_status] += 1
+            status_changed = (
+                longitudinal_metrics.record_longitudinal_status(longitudinal_status)
+            )
 
             if (
                 (step % 10 == 0 and LOG_VERBOSE)
@@ -1625,20 +1600,15 @@ def main():
                     )
 
             # After computing measured_accel and actual_control_after
-            if not math.isfinite(measured_accel):
-                raise RuntimeError("Nonfinite acceleration")
-
-            severe_accel = abs(measured_accel) > 6.0
-
-            unexpected_throttle = (
-                command.speed_mps <= STOP_STABLE_SPEED_MPS
-                and abs(speed_after_forward) > 0.2
-                and actual_control_after.throttle > 0.1
+            severe_accel, unexpected_throttle = (
+                longitudinal_metrics.record_acceleration(
+                    measured_accel_mps2=measured_accel,
+                    requested_speed_mps=command.speed_mps,
+                    actual_forward_speed_mps=speed_after_forward,
+                    throttle=actual_control_after.throttle,
+                    stable_speed_mps=STOP_STABLE_SPEED_MPS,
+                )
             )
-
-            # Count every occurrence, even when not printed.
-            severe_accel_ticks += int(severe_accel)
-            zero_target_throttle_ticks += int(unexpected_throttle)
 
             approach_sample = (
                 LONGITUDINAL_FSM_SHADOW
@@ -1674,16 +1644,6 @@ def main():
                     f"unexpected_throttle={unexpected_throttle}"
                 )
 
-            min_measured_accel = min(
-                min_measured_accel, measured_accel
-            )
-
-            max_measured_accel = max(
-                max_measured_accel, measured_accel
-            )
-
-            measured_accel_count += 1
-            actual_speed = math.hypot(velocity_after.x, velocity_after.y)
             
             if step % 10 ==0 and LOG_VERBOSE:
                 location = vehicle.get_location()
@@ -1770,21 +1730,21 @@ def main():
                 steering_rate_radps=STEERING_RATE_RADPS,
                 dt_s=DT,
             ),
-            longitudinal=LongitudinalStats(
+            longitudinal=longitudinal_metrics.snapshot(
                 stop_success=stop_success,
-                longitudinal_counts=longitudinal_counts,
+                longitudinal_counts=tuple(longitudinal_metrics.longitudinal_counts),
                 stop_stable=stop_stable,
                 max_stop_streak=max_stop_streak,
-                severe_accel_ticks=severe_accel_ticks,
-                zero_target_throttle_ticks=zero_target_throttle_ticks,
-                fsm_transitions=fsm_transitions,
-                fsm_restricted_ticks=fsm_restricted_ticks,
-                fsm_premature_zero_ticks=fsm_premature_zero_ticks,
-                fsm_max_speed_reduction=fsm_max_speed_reduction,
-                fsm_errors=fsm_errors,
-                measured_accel_count=measured_accel_count,
-                min_measured_accel=min_measured_accel,
-                max_measured_accel=max_measured_accel,
+                severe_accel_ticks=longitudinal_metrics.severe_accel_ticks,
+                zero_target_throttle_ticks=longitudinal_metrics.zero_target_throttle_ticks,
+                fsm_transitions=longitudinal_metrics.fsm_transitions,
+                fsm_restricted_ticks=longitudinal_metrics.fsm_restricted_ticks,
+                fsm_premature_zero_ticks=longitudinal_metrics.fsm_premature_zero_ticks,
+                fsm_max_speed_reduction=longitudinal_metrics.fsm_max_speed_reduction,
+                fsm_errors=longitudinal_metrics.fsm_errors,
+                measured_accel_count=longitudinal_metrics.measured_accel_count,
+                min_measured_accel=longitudinal_metrics.min_measured_accel,
+                max_measured_accel=longitudinal_metrics.max_measured_accel,
             ),
             route=RouteStats(
                 distance_traveled_m=distance_traveled_m,

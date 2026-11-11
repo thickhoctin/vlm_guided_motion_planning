@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import sqrt
+from math import sqrt, isfinite
 from typing import Mapping, Sequence
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class SteeringMetricsAccumulator:
     control_source_switches: int = 0
     planner_applied_steps: int = 0
     controller_steps: int = 0
-    
+
     def record_steering(self, command_steer_rad: float, wheel_steer_rad: float, planner_applied: bool,) -> float:
         """Record one controller evaluation; return command-feedback error."""
         error = abs(command_steer_rad - wheel_steer_rad)
@@ -275,3 +275,99 @@ def format_drive_report(report: DriveReport)->list[str]:
         lines.append(f"[OBSTACLE CLEARANCE] longitudinal_gap={route.obstacle_gap_m:.3f}m")
     return lines
 
+@dataclass
+class LongitudinalMetricsAccumulator:
+    longitudinal_counts: list[int] = field(default_factory=lambda:[0] * 5)
+    previous_longitudinal_status: int | None = None
+    fsm_transitions: int = 0
+    fsm_restricted_ticks: int = 0
+    fsm_max_speed_reduction: float = 0.0
+    fsm_errors:int = 0
+    fsm_premature_zero_ticks: int = 0
+    severe_accel_ticks: int = 0
+    zero_target_throttle_ticks:int = 0
+
+    measured_accel_count: int = 0
+    min_measured_accel: float = float("inf")
+    max_measured_accel: float = -float("inf")
+    def record_longitudinal_status(self, status:int) -> bool:
+        if type(status) is not int or not 0 <= status <= 5:
+            raise ValueError("Invalid longitudinal status")
+        changed = status != self.previous_longitudinal_status
+
+        self.longitudinal_counts[status] += 1
+        self.previous_longitudinal_status = status
+        return changed
+
+    def record_fsm_error(self) -> None:
+        "count an unsuccesful FSM call"
+        self.fsm_errors += 1
+
+    def record_fsm_step(self, *, previous_phase:int, new_phase:int, requested_speed_ms: float, 
+                        allowed_speed_mps:float, remaining_distance_m:float, stop_buffer_m:float, stop_error_tolerance_m:float
+    )-> tuple[float, bool]:
+        if new_phase!= previous_phase:
+            self.fsm_transitions += 1
+        speed_reduction = max(0.0, requested_speed_ms - allowed_speed_mps)
+        if speed_reduction > 1e-6:
+            self.fsm_restricted_ticks += 1
+        self.fsm_max_speed_reduction = max(self.fsm_max_speed_reduction, speed_reduction)
+        premature_zero = (new_phase == 1 
+                          and allowed_speed_mps <= 1e-6
+                          and remaining_distance_m > stop_buffer_m + stop_error_tolerance_m)
+        if premature_zero:
+            self.fsm_premature_zero_ticks += 1
+        return speed_reduction, premature_zero
+
+    def record_acceleration(self, *, measured_accel_mps2: float, requested_speed_mps: float,
+                            actual_forward_speed_mps:float, throttle:float, stable_speed_mps: float
+                            ) -> tuple[bool, bool]:
+        if not isfinite(measured_accel_mps2):
+            raise RuntimeError("Nonfinite acceleration")
+
+        severe_accel = abs(measured_accel_mps2) > 6.0
+        unexpected_throttle = (
+            requested_speed_mps <= stable_speed_mps
+            and abs(actual_forward_speed_mps) > 0.2
+            and throttle > 0.1
+        )
+
+        self.severe_accel_ticks += int(severe_accel)
+        self.zero_target_throttle_ticks += int(unexpected_throttle)
+        self.min_measured_accel = min(self.min_measured_accel, measured_accel_mps2)
+        self.max_measured_accel = max(self.max_measured_accel, measured_accel_mps2)
+        self.measured_accel_count += 1
+
+        return severe_accel, unexpected_throttle
+    
+    def snapshot(
+        self,
+        *,
+        stop_success: bool,
+        stop_stable: bool,
+        max_stop_streak: int,
+    ) -> LongitudinalStats:
+        """Create a stable snapshot of longitudinal measurements."""
+
+        return LongitudinalStats(
+            stop_success=stop_success,
+            longitudinal_counts=tuple(self.longitudinal_counts),
+            stop_stable=stop_stable,
+            max_stop_streak=max_stop_streak,
+            severe_accel_ticks=self.severe_accel_ticks,
+            zero_target_throttle_ticks=self.zero_target_throttle_ticks,
+            fsm_transitions=self.fsm_transitions,
+            fsm_restricted_ticks=self.fsm_restricted_ticks,
+            fsm_premature_zero_ticks=self.fsm_premature_zero_ticks,
+            fsm_max_speed_reduction=self.fsm_max_speed_reduction,
+            fsm_errors=self.fsm_errors,
+            measured_accel_count=self.measured_accel_count,
+            min_measured_accel=self.min_measured_accel,
+            max_measured_accel=self.max_measured_accel,
+        )
+
+        
+
+    
+
+    
