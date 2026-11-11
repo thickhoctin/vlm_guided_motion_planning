@@ -1306,8 +1306,7 @@ def main():
             )
 
             if (
-                (step % 10 == 0 and LOG_VERBOSE)
-                or longitudinal_status != previous_longitudinal_status
+                (step % 10 == 0 and LOG_VERBOSE) or status_changed
             ):
                 print(
                     f"[LONG DIAG] step={step:03d} "
@@ -1320,9 +1319,6 @@ def main():
                     f"{command.acceleration_mps2:+.3f}"
                 )
 
-            previous_longitudinal_status = (
-                longitudinal_status
-            )
 
             # Compare new steering command with the actual wheel-angle observation
             feedback_error = abs(command.steer_rad_right - steering_right)
@@ -1732,19 +1728,8 @@ def main():
             ),
             longitudinal=longitudinal_metrics.snapshot(
                 stop_success=stop_success,
-                longitudinal_counts=tuple(longitudinal_metrics.longitudinal_counts),
                 stop_stable=stop_stable,
                 max_stop_streak=max_stop_streak,
-                severe_accel_ticks=longitudinal_metrics.severe_accel_ticks,
-                zero_target_throttle_ticks=longitudinal_metrics.zero_target_throttle_ticks,
-                fsm_transitions=longitudinal_metrics.fsm_transitions,
-                fsm_restricted_ticks=longitudinal_metrics.fsm_restricted_ticks,
-                fsm_premature_zero_ticks=longitudinal_metrics.fsm_premature_zero_ticks,
-                fsm_max_speed_reduction=longitudinal_metrics.fsm_max_speed_reduction,
-                fsm_errors=longitudinal_metrics.fsm_errors,
-                measured_accel_count=longitudinal_metrics.measured_accel_count,
-                min_measured_accel=longitudinal_metrics.min_measured_accel,
-                max_measured_accel=longitudinal_metrics.max_measured_accel,
             ),
             route=RouteStats(
                 distance_traveled_m=distance_traveled_m,

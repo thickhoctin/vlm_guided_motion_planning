@@ -291,7 +291,7 @@ class LongitudinalMetricsAccumulator:
     min_measured_accel: float = float("inf")
     max_measured_accel: float = -float("inf")
     def record_longitudinal_status(self, status:int) -> bool:
-        if type(status) is not int or not 0 <= status <= 5:
+        if type(status) is not int or not 0 <= status < 5:
             raise ValueError("Invalid longitudinal status")
         changed = status != self.previous_longitudinal_status
 
@@ -303,12 +303,12 @@ class LongitudinalMetricsAccumulator:
         "count an unsuccesful FSM call"
         self.fsm_errors += 1
 
-    def record_fsm_step(self, *, previous_phase:int, new_phase:int, requested_speed_ms: float, 
+    def record_fsm_step(self, *, previous_phase:int, new_phase:int, requested_speed_mps: float, 
                         allowed_speed_mps:float, remaining_distance_m:float, stop_buffer_m:float, stop_error_tolerance_m:float
     )-> tuple[float, bool]:
         if new_phase!= previous_phase:
             self.fsm_transitions += 1
-        speed_reduction = max(0.0, requested_speed_ms - allowed_speed_mps)
+        speed_reduction = max(0.0, requested_speed_mps - allowed_speed_mps)
         if speed_reduction > 1e-6:
             self.fsm_restricted_ticks += 1
         self.fsm_max_speed_reduction = max(self.fsm_max_speed_reduction, speed_reduction)
