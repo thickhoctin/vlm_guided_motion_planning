@@ -60,6 +60,7 @@ from scripts.drive_metrics import (
     SteeringMetricsAccumulator,
     LongitudinalMetricsAccumulator,
 )
+from scripts.vehicle_setup import read_vehicle_geometry
 
 
 
@@ -540,83 +541,16 @@ def main():
                 f"radius=0.60"
             )
         
-        # Calculate vehicle wheelbase
-        physics_control = vehicle.get_physics_control()
-        wheels = physics_control.wheels
-        # Inspect CARLA's speed-dependent steering limits
-        print(
-            "[STEERING CURVE]",
-            [
-                (p.x, p.y)
-                for p in physics_control.steering_curve
-            ],
-        )
-        if len(wheels) != 4:
-            raise RuntimeError(
-                f"Expected 4 wheels, got {len(wheels)}"
-            )
-
-        fl, fr, rl, rr = wheels
-        max_steering_limit = math.radians(fl.max_steer_angle )
-        # Midpoint of front axle.
-        front_x = (fl.position.x + fr.position.x) / 2.0
-        front_y = (fl.position.y + fr.position.y) / 2.0
-
-        # Midpoint of rear axle.
-        rear_x = (rl.position.x + rr.position.x) / 2.0
-        rear_y = (rl.position.y + rr.position.y) / 2.0
-
-        # Wheel positions in the CARLA 0.9.x physics
-        # representation are commonly expressed in cm.
-        raw_wheelbase = math.hypot(
-            front_x - rear_x,
-            front_y - rear_y,
-        )
-        transform = vehicle.get_transform()
-        origin = transform.location
-        forward = transform.get_forward_vector()
-
-        rear_axle_offset_m = (
-            (origin.x - rear_x / 100.0) * forward.x +
-            (origin.y - rear_y / 100.0) * forward.y
+        geometry = read_vehicle_geometry(
+            vehicle,
+            use_rear_axle=USE_REAR_AXLE,
         )
 
-        wheelbase_m = raw_wheelbase / 100.0
-        front_ahead_m = (
-            (front_x / 100.0 - origin.x) * forward.x
-            + (front_y / 100.0 - origin.y) * forward.y
-        )
-        print(
-            "\n"
-            f"[GEOMETRY CHECK] "
-            f"front_ahead={front_ahead_m:.3f}m "
-            f"rear_behind={rear_axle_offset_m:.3f}m "
-            f"sum={front_ahead_m + rear_axle_offset_m:.3f}m "
-            f"wheelbase={wheelbase_m:.3f}m"
-            "\n"
-        )
-
-        # Check wheelbase and rear axle offset
-        if not 2.0 < wheelbase_m < 4.5:
-            raise RuntimeError(
-                f"Implausible wheelbase: {wheelbase_m:.3f}m. "
-                "Check CARLA wheel-position units."
-            )
-        if not 0.5 < rear_axle_offset_m < 2.5:
-            raise RuntimeError(
-                "Unexpected rear-axle offset. "
-                "Check wheel-coordinate frame and units."
-            )
-        tracking_offset_m = (
-            rear_axle_offset_m if USE_REAR_AXLE else 0.0
-        )
-
-        print(
-            f"[TRACKING GEOMETRY] "
-            f"rear_axle_enabled={USE_REAR_AXLE} "
-            f"offset={tracking_offset_m:.3f}m"
-        )
-            
+        wheelbase_m = geometry.wheelbase_m
+        max_steering_limit = geometry.max_steering_limit_rad
+        rear_axle_offset_m = geometry.rear_axle_offset_m
+        tracking_offset_m = geometry.tracking_offset_m
+               
         config = Config(
             tracking_offset_m,   # Temporary actor-origin reference
             wheelbase_m,   # Approximate wheelbase
@@ -1791,8 +1725,6 @@ def main():
         
 
         print("Vehicle cleaned up; world settings restored.")
-
-
 
 
 if __name__ == "__main__":
