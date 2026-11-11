@@ -178,3 +178,44 @@ def load_cpp_bridge(library_path: Path):
     )
 
     return library
+
+def run_cpp_control_step(
+    library,
+    observation: Observation,
+    route,
+    config: Config,
+    *,
+    obstacle_shadow: bool = False,
+    obstacles=None,
+):
+    """Call one C++ controller entry point; never control CARLA."""
+
+    command = Command()
+    obstacle_decision_code = ct.c_int(0)
+    stop_risk = StopRisk()
+
+    if obstacle_shadow:
+        if obstacles is None:
+            raise ValueError("Shadow mode requires an obstacle array")
+
+        status = library.vlm_carla_control_step_with_obstacle_decision_and_risk(
+            ct.byref(observation),
+            route,
+            len(route),
+            ct.byref(config),
+            obstacles,
+            len(obstacles),
+            ct.byref(command),
+            ct.byref(obstacle_decision_code),
+            ct.byref(stop_risk),
+        )
+    else:
+        status = library.vlm_carla_control_step(
+            ct.byref(observation),
+            route,
+            len(route),
+            ct.byref(config),
+            ct.byref(command),
+        )
+
+    return status, command, obstacle_decision_code, stop_risk

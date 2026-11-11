@@ -24,6 +24,7 @@ from scripts.cpp_bridge import (
     LongitudinalInput,
     LongitudinalConfig,
     load_cpp_bridge,
+    run_cpp_control_step,
 )
 from scripts.carla_runtime import (
     connect_or_launch_carla,
@@ -61,10 +62,6 @@ from scripts.drive_metrics import (
     LongitudinalMetricsAccumulator,
 )
 from scripts.vehicle_setup import read_vehicle_geometry
-
-
-
-
 
 
 
@@ -550,7 +547,7 @@ def main():
         max_steering_limit = geometry.max_steering_limit_rad
         rear_axle_offset_m = geometry.rear_axle_offset_m
         tracking_offset_m = geometry.tracking_offset_m
-               
+
         config = Config(
             tracking_offset_m,   # Temporary actor-origin reference
             wheelbase_m,   # Approximate wheelbase
@@ -640,12 +637,6 @@ def main():
             2: "STOP_HOLD",
             3: "EMERGENCY_BRAKE",
         }
-
-        fsm_transitions = 0
-        fsm_restricted_ticks = 0
-        fsm_premature_zero_ticks = 0
-        fsm_errors = 0
-        fsm_max_speed_reduction = 0.0
 
         print(
             "[FSM EXPERIMENT] "
@@ -917,29 +908,16 @@ def main():
             obstacle_decision_code = ct.c_int(0)
             stop_risk = StopRisk()
 
-            if OBSTACLE_SHADOW:
-                status = (
-                    library.vlm_carla_control_step_with_obstacle_decision_and_risk(
-                        ct.byref(observation),
-                        active_route,
-                        len(active_reference),
-                        ct.byref(config),
-                        virtual_obstacles,
-                        len(virtual_obstacles),
-                        ct.byref(command),
-                        ct.byref(obstacle_decision_code),
-                        ct.byref(stop_risk),
-                    )
-                )
-            else:
-                status = library.vlm_carla_control_step(
-                    ct.byref(observation),
+            status, command, obstacle_decision_code, stop_risk = (
+                run_cpp_control_step(
+                    library,
+                    observation,
                     active_route,
-                    len(active_reference),
-                    ct.byref(config),
-                    ct.byref(command)
+                    config,
+                    obstacle_shadow=OBSTACLE_SHADOW,
+                    obstacles=virtual_obstacles,
                 )
-
+            )
 
             if status != 0:
                 print(
