@@ -72,7 +72,7 @@ class CameraBuffer:
         ]
         with self._condition:
             buffered = {frame.frame_id: frame for frame in self._frames}
-            if any(frame_id not in buffered for frame_id in buffered):
+            if any(frame_id not in buffered for frame_id in required):
                 raise LookupError(f"Missing frame(s) for sequence {required}")
             return [buffered[frame_id] for frame_id in required]
         
