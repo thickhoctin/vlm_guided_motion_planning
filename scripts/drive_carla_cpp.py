@@ -980,11 +980,11 @@ def main():
                 obstacle_decision_counts[decision] += 1
 
                 if decision != previous_obstacle_decision:
-                    obstacle = virtual_obstacles[0]
+                    virtual_obstacle = virtual_obstacles[0]
 
                     distance_to_obstacle = math.hypot(
-                        transform.location.x - obstacle.x_m,
-                        transform.location.y - obstacle.y_m
+                        transform.location.x - virtual_obstacle.x_m,
+                        transform.location.y - virtual_obstacle.y_m
                     )
 
                     selected = (
@@ -1232,29 +1232,6 @@ def main():
                 )
 
 
-            # Compare new steering command with the actual wheel-angle observation
-            feedback_error = abs(command.steer_rad_right - steering_right)
-            max_command_feedback_error_rad = max(max_command_feedback_error_rad, feedback_error)
-
-            if previous_command_steer is not None:
-                delta_command = (command.steer_rad_right - previous_command_steer)
-                max_command_step_rad = max(max_command_step_rad, abs(delta_command))
-                sum_command_step_squared += (delta_command ** 2)
-                command_step_count += 1
-
-            # Measure physical wheel angle changes
-            if previous_wheel_steer is not None:
-                delta_wheel = steering_right - previous_wheel_steer
-                max_wheel_step_rad = max(max_wheel_step_rad, abs(delta_wheel))
-
-            source = "PLANNER" if command.planner_control_applied == 1 else "PURE_PURSUIT"
-            if previous_control_source is not None and source != previous_control_source:
-                control_source_switches += 1
-            previous_command_steer = (
-                command.steer_rad_right
-            )
-            previous_wheel_steer = steering_right
-            previous_control_source = source
             feedback_error = steering_metrics.record_steering(
                 command_steer_rad=command.steer_rad_right,
                 wheel_steer_rad=steering_right,
