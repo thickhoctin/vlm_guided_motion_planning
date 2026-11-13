@@ -51,7 +51,7 @@ def write_prediction(run_dir: Path, payload: dict[str, Any]) -> None:
     with(run_dir / "predictions.jsonl").open("a", encoding="utf-8") as file:
         file.write(json.dumps(payload, allow_nan=False) + "\n")
         file.flush()
-    latest = run_dir / "lastest_prediction.json"
+    latest = run_dir / "latest_prediction.json"
     temporary = run_dir / f".latest_prediction.{os.getpid()}.tmp"
     temporary.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
     os.replace(temporary, latest)
@@ -112,6 +112,8 @@ def predict_record(
     return {
         "frame_id": int(record["frame_id"]),
         "capture_sim_time_s": float(record["timestamp_s"]),
+        "ego_rear_axle_carla_world_xy_m": record["ego_rear_axle_carla_world_xy_m"],
+        "ego_yaw_carla_deg": float(record["ego_yaw_carla_deg"]),
         "inference_started_wall_s": started_wall_s,
         "inference_finished_wall_s": time.time(),
         "inference_wall_s": inference_s,
@@ -150,12 +152,12 @@ def run_worker(run_dir: Path, checkpoint: Path, device: str, *, follow:bool, pol
             pending = None
             try:
                 payload = predict_record(
-                    policy,
-                    record,
-                    run_dir,
-                    image_size,
-                    times_s,
-                    device
+                    policy=policy,
+                    record=record,
+                    run_dir=run_dir,
+                    image_size=image_size,
+                    times_s=times_s,
+                    device=device
                 )
                 write_prediction(run_dir, payload)
                 processed += 1

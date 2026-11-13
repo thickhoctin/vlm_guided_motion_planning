@@ -149,6 +149,12 @@ class TransfuserShadowRecorder:
         rear_x = actor_x_m - self.rear_offset * cos(heading)
         rear_y = actor_y_m - self.rear_offset * sin(heading)
         route_data = self.route.project(rear_x, rear_y, yaw_deg)
+        # If route left < 80m
+        targets = route_data["target_points_ego_forward_left_m"]
+
+        if any(target is None for target in targets.values()):
+            self.skipped += 1
+            return "insufficient_route_horizon"
         now_name = f"frames/{frame_id:08d}_now.jpg"
         past_name = f"frames/{frame_id:08d}_past.jpg"
         record = {
@@ -208,3 +214,44 @@ class TransfuserShadowRecorder:
         )
         for error in self.errors[:3]:
             print(f"[TF SHADOW ERROR] {error}")
+
+def tf_predicted_world_xy(
+    prediction: dict,
+    current_sim_time_s: float,
+    *,
+    max_age_s: float = 3.0,
+    display_horizon_s: float = 2.5,
+) -> list[tuple[float, float]]:
+    age = current_sim_time_s - float(prediction["capture_sim_time_s"])
+    if not isfinite(age) or age < 0 or age > max_age_s:
+        return []
+    x0, y0 = map(
+        float,
+        prediction["ego_rear_axle_carla_world_xy_m"],
+    )
+    yaw_deg = float(prediction["ego_yaw_carla_deg"])
+    if not all(isfinite(v) for v in (x0, y0, yaw_deg)):
+        return []
+    yaw = radians(yaw_deg)
+    c, s = cos(yaw), sin(yaw)
+    times = prediction["time_s"]
+    poses = prediction["poses_ego_forward_left_yaw_rad"]
+
+    if len(times) != len(poses):
+        return []
+    world_points = []
+    for t, pose in zip(times, poses):
+        t= float(t)
+        if not isfinite(t) or len(pose) != 3:
+            return []
+        forward, left, _ = map(float, pose)
+        if not all(isfinite(v) for v in pose):
+            return []
+        # Ignore prediction in the past
+        if t <= age or t > age +display_horizon_s:
+            continue
+        # Transfuser -> Carla
+        world_x = x0 + c * forward + s * left
+        world_y = y0 + s * forward - s * left
+        world_points.append((world_x, world_y))
+    return world_points
