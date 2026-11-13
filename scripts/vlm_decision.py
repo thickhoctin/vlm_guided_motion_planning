@@ -1,9 +1,11 @@
 import json
+import unsloth
 import sys
 import time
 from pathlib import Path
 import re
-import torch   
+import torch
+from unsloth import FastVisionModel   
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForMultimodalLM
 import os
@@ -139,13 +141,18 @@ def main():
     ]
     print("Loading model:", MODEL_ID)
 
-    processor = AutoProcessor.from_pretrained(MODEL_ID)
-    model = AutoModelForMultimodalLM.from_pretrained(
+    # processor = AutoProcessor.from_pretrained(MODEL_ID)
+    model, processor = FastVisionModel.from_pretrained(
         MODEL_ID,
         dtype=torch.float16,
         device_map="auto",
     )
+    FastVisionModel.for_inference(model)
     model.eval()
+    if not getattr(model, "peft_config", None):
+        raise RuntimeError("LoRA adapter was not loaded")
+
+    print("[VLM] Active LoRA:", list(model.peft_config.keys()))
 
     inputs = processor.apply_chat_template(
         messages,
@@ -172,6 +179,19 @@ def main():
 
     torch.cuda.synchronize()
     elapsed = time.perf_counter() - start
+
+    # input_tokens = inputs["input_ids"].shape[-1]
+    # output_tokens = output_ids.shape[-1] - input_tokens
+
+    # print(
+    #     f"[VLM PERF] "
+    #     f"input_tokens={input_tokens} "
+    #     f"visual_patches={inputs['pixel_values'].shape[0]} "
+    #     f"output_tokens={output_tokens} "
+    #     f"latency={elapsed:.3f}s "
+    #     f"tokens_per_second={output_tokens / elapsed:.2f}",
+    #     flush=True,
+    # )
 
     input_length = inputs["input_ids"].shape[-1]
     raw = processor.decode(

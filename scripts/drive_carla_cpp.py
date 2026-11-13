@@ -468,9 +468,13 @@ def main():
                     f"[VLM CHECKPOINT] frame={frame_id} "
                     "simulation advancement paused"
                 )
+                vlm_python = os.environ.get(
+                    "VLM_PYTHON",
+                    sys.excutable,
+                )
                 subprocess.run(
                     [
-                        sys.executable,
+                        vlm_python,
                         "-u",
                         str(ROOT / "scripts" / "vlm_decision.py"),
                         str(image_path)
