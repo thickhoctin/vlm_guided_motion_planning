@@ -44,6 +44,7 @@ from scripts.sensor_manager import FrontCamera
 from scripts.event_sensors import DrivingEventSensors
 from scripts.transfuser_observation import (
     TransfuserShadowRecorder,
+    tf_predicted_world_xy,
 )
 from scripts.control_actuator import (
     ActuationSettings,
@@ -122,6 +123,9 @@ CAMERA_CAPTURE_ENABLED = (
     os.environ.get("CAMERA_CAPTURE_ENABLED", "0") == "1"
 )
 TF_SHADOW_LIVE = os.environ.get("TF_SHADOW_LIVE", "0") == "1"
+TF_DRAW_WAYPOINTS = (
+    os.environ.get("TF_DRAW_WAYPOINTS", "0") == "1"
+)
 TF_SHADOW_RECORD = (
     os.environ.get("TF_SHADOW_RECORD", "0") == "1"
     or TF_SHADOW_LIVE
@@ -526,6 +530,17 @@ def main():
         route = RouteArray(
             *[Waypoint(*item) for item in reference]
         )
+        # Visualize the final route passed to the C++ controller.
+        route_z = vehicle.get_location().z + 0.35
+
+        for a, b in zip(reference, reference[1:]):
+            world.debug.draw_line(
+                carla.Location(x=a[0], y=a[1], z=route_z),
+                carla.Location(x=b[0], y=b[1], z=route_z),
+                thickness=0.12,
+                color=carla.Color(r=0, g=255, b=0),
+                life_time=180.0,
+            )
         
         virtual_obstacles = None
 
@@ -1407,6 +1422,49 @@ def main():
                             f"[TF SHADOW] frame={driven_frame} "
                             f"status={status}"
                         )
+            # Visualize Transfuser prediction
+            if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS and tf_shadow_recorder is not None and step % 10 ==0:
+                prediction_path = (
+                    tf_shadow_recorder.run_dir / "latest_prediction.json"
+                )
+                if prediction_path.is_file():
+                    try:
+                        prediction = json.loads(prediction_path.read_text(encoding="utf-8"))
+                        sim_time_s = world.get_snapshot().timestamp.elapsed_seconds
+                        points = tf_predicted_world_xy(
+                            prediction,
+                            sim_time_s
+                        )
+                        color = carla.Color(r=255, g=50, b=220)
+                        locations = [
+                            carla.Location(x=x, y=y, z=z)
+                            for x, y in points
+                        ]
+
+                        # Individual waypoint markers
+                        for location in locations:
+                            world.debug.draw_point(
+                                location,
+                                size=0.15,
+                                color=color,
+                                life_time=0.65,
+                            )
+
+                        # Connect consecutive waypoints
+                        for start, end in zip(
+                            locations,
+                            locations[1:],
+                        ):
+                            world.debug.draw_line(
+                                start,
+                                end,
+                                thickness=0.06,
+                                color=color,
+                                life_time=0.65,
+                            )
+
+                    except (OSError, ValueError, TypeError, KeyError) as exc:
+                        print(f"[TF VIZ] Skipped prediction: {exc}")
             for record in event_sensors.drain():
                 kind = record["kind"]
 

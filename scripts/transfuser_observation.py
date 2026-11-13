@@ -252,6 +252,6 @@ def tf_predicted_world_xy(
             continue
         # Transfuser -> Carla
         world_x = x0 + c * forward + s * left
-        world_y = y0 + s * forward - s * left
+        world_y = y0 + s * forward - c * left
         world_points.append((world_x, world_y))
     return world_points
