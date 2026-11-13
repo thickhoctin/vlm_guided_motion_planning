@@ -121,8 +121,10 @@ VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
 CAMERA_CAPTURE_ENABLED = (
     os.environ.get("CAMERA_CAPTURE_ENABLED", "0") == "1"
 )
+TF_SHADOW_LIVE = os.environ.get("TF_SHADOW_LIVE", "0") == "1"
 TF_SHADOW_RECORD = (
     os.environ.get("TF_SHADOW_RECORD", "0") == "1"
+    or TF_SHADOW_LIVE
 )
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
 DEMO_OBSTACLE_INDEX = 6 # 12m ahead
@@ -269,6 +271,8 @@ def main():
     lane_invasion_count = 0
 
     tf_shadow_recorder = None
+    tf_live_process = None
+    tf_live_log = None
     
     try:
         settings = world.get_settings()
@@ -732,6 +736,31 @@ def main():
             )
 
             print("[TF SHADOW] Observation recorder initialized")
+            if TF_SHADOW_LIVE:
+                raw_checkpoint = os.environ.get("TF_CHECKPOINT")
+                if not raw_checkpoint:
+                    raise ValueError("TF_SHADOW_LIVE = 1 requires TF_CHECKPOINT")
+                checkpoint = Path(raw_checkpoint).expanduser()
+                if not checkpoint.is_absolute():
+                    checkpoint = ROOT / checkpoint
+                if not checkpoint.is_file():
+                    raise FileNotFoundError(checkpoint)
+                log_path = tf_shadow_recorder.run_dir / "tf_live_worker.log"
+                tf_live_log = log_path.open("w", encoding="utf-8")
+                tf_live_process = subprocess.Popen(
+                    [
+                        sys.executable, "-u", "-m", "scripts.transfuser_live_shadow",
+                        "--run-dir", str(tf_shadow_recorder.run_dir),
+                        "--checkpoint", str(checkpoint.resolve()),
+                        "--device", "cuda", "--follow",
+                    ],
+                    cwd=ROOT,
+                    stdout=tf_live_log,
+                    stderr=subprocess.STDOUT,
+                )
+                print(f"[TF LIVE] GPU worker launched; log={log_path}")
+
+                
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -1653,6 +1682,25 @@ def main():
         # Close shadow recorder
         if tf_shadow_recorder is not None:
             tf_shadow_recorder.close()
+        if tf_live_process is not None:
+            # Tell the worker that the manifest is complete. This does not
+            # affect any tick of CARLA's driving loop.
+            (tf_shadow_recorder.run_dir / "producer_done").touch()
+            try:
+                worker_rc = tf_live_process.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                tf_live_process.terminate()
+                try:
+                    worker_rc = tf_live_process.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    tf_live_process.kill()
+                    worker_rc = tf_live_process.wait()
+            print(
+                f"[TF LIVE] worker exit={worker_rc}; "
+                f"log={tf_shadow_recorder.run_dir / 'tf_live_worker.log'}"
+            )
+        if tf_live_log is not None:
+            tf_live_log.close()
         # Close camera
         if front_camera is not None:
             last_frame = front_camera.buffer.latest()
