@@ -78,12 +78,12 @@ def make_tensor(run_dir:Path, record:dict, width:int, height:int):
 
     features = TransfuserFeatures(
         camera_feature=camera_feature,
-        velocity=torch.tensor([float(record["ego_speed_mps"])], dtype=torch.float32),
+        velocity=torch.tensor([[float(record["ego_speed_mps"])]], dtype=torch.float32),
     )
     navigation = NavigationConditioning(
         target_points=torch.tensor([points], dtype=torch.float32),
         # Heading
-        target_points_headings=torch.zeros((1, len(points)), dtype=torch.float32),
+        target_point_headings=torch.zeros((1, len(points)), dtype=torch.float32),
     )
     return features, navigation
 
@@ -121,14 +121,22 @@ def run_inference(run_dir:Path, checkpoint: Path, sample_index: int, device:str,
 
     record = read_record(run_dir=run_dir, sample_index=sample_index)
 
-    validate_record(run_dir, sample_index)
+    validate_record(run_dir, record)
 
     benchmark_config = load_evaluation_config(
         OpenLoopBenchmarkConfig, 
         "evaluate_open_loop",
         args=[f"policy_config.evaluation_checkpoint_files=[{checkpoint.resolve()}]"]
     )
+
     policy = build_evaluation_policy(benchmark_config.policy_config)
+    # Experiment: reduce flow-matching iterations
+    # policy.policy_config.planning_config.flow_config.num_inference_steps = 4
+    # print(
+    #     "[TF CONFIG] Flow steps:",
+    #     policy.planning_decoder._config.planning_config.flow_config.num_inference_steps
+    # )
+
     width, height = verify_model_contract(policy)
     features, navigation = make_tensor(run_dir, record, width, height)
 
