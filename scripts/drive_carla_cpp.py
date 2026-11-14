@@ -530,17 +530,6 @@ def main():
         route = RouteArray(
             *[Waypoint(*item) for item in reference]
         )
-        # Visualize the final route passed to the C++ controller.
-        route_z = vehicle.get_location().z + 0.35
-
-        for a, b in zip(reference, reference[1:]):
-            world.debug.draw_line(
-                carla.Location(x=a[0], y=a[1], z=route_z),
-                carla.Location(x=b[0], y=b[1], z=route_z),
-                thickness=0.12,
-                color=carla.Color(r=0, g=255, b=0),
-                life_time=180.0,
-            )
         
         virtual_obstacles = None
 
@@ -1413,7 +1402,7 @@ def main():
                 )
 
                 remaining_m = 30.0
-                green = carla.Color(r=0, g=255, b=0)
+                white = carla.Color(r=255, g=255, b=255)
 
                 for x, y, _ in reference[nearest_idx + 1:]:
                     next_point = carla.Location(
@@ -1443,7 +1432,7 @@ def main():
                         previous,
                         next_point,
                         thickness=0.08,
-                        color=green,
+                        color=white,
                         life_time=0.6,
                     )
 
@@ -1494,7 +1483,7 @@ def main():
                             prediction,
                             sim_time_s
                         )
-                        color = carla.Color(r=255, g=50, b=220)
+                        color = carla.Color(r=255, g=0, b=0)
                         draw_z = vehicle.get_location().z + 0.45
                         locations = [
                             carla.Location(x=x, y=y, z=draw_z)
@@ -1518,7 +1507,7 @@ def main():
                             )
 
                         # Individual waypoint markers
-                        for location in locations:
+                        for location in locations[::5]:
                             world.debug.draw_point(
                                 location,
                                 size=0.15,

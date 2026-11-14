@@ -220,7 +220,7 @@ def tf_predicted_world_xy(
     current_sim_time_s: float,
     *,
     max_age_s: float = 3.0,
-    display_horizon_s: float = 2.5,
+    display_horizon_s: float = 6,
 ) -> list[tuple[float, float]]:
     age = current_sim_time_s - float(prediction["capture_sim_time_s"])
     if not isfinite(age) or age < 0 or age > max_age_s:
