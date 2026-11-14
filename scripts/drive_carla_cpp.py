@@ -603,12 +603,12 @@ def main():
         print("Route waypoints:", len(reference))
         print("C++ bridge:", LIBRARY)
         print("[VIEW] Switch to the CARLA window.")
-        
-        for remaining in range(5, 0, -1):
-            print(f"[VIEW] Driving starts in {remaining}...", flush=True)
-            time.sleep(1.0)
+        # Timer before start
+        # for remaining in range(5, 0, -1):
+        #     print(f"[VIEW] Driving starts in {remaining}...", flush=True)
+        #     time.sleep(1.0)
 
-        drive_start_wall = time.perf_counter()
+        # drive_start_wall = time.perf_counter()
 
         # Tracking evaluation
         steering_metrics = SteeringMetricsAccumulator()
@@ -765,7 +765,21 @@ def main():
                 )
                 print(f"[TF LIVE] GPU worker launched; log={log_path}")
 
-                
+        # Allow model init
+        for remaining in range(12, 0, -1):
+            if tf_live_process is not None:
+                if tf_live_process.poll() is not None:
+                    raise RuntimeError(
+                        "TransFuser worker exited during startup. "
+                        f"Inspect {tf_shadow_recorder.run_dir / 'tf_live_worker.log'}"
+                    )
+            print(
+                f"[VIEW] Driving starts in {remaining}...",
+                flush=True,
+            )
+            time.sleep(1.0)
+        # Reset time
+        drive_start_wall = time.perf_counter()
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
