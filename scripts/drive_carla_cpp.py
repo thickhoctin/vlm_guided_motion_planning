@@ -131,8 +131,8 @@ TF_SHADOW_RECORD = (
     or TF_SHADOW_LIVE
 )
 CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
-DEMO_OBSTACLE_INDEX = 6 # 12m ahead
-DEMO_STOP_ENDPOINT_INDEX = 5 # 10m ahead
+DEMO_OBSTACLE_INDEX = 25 # 50m ahead
+DEMO_STOP_ENDPOINT_INDEX = 23 # 46m ahead
 MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
 TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
 
@@ -173,7 +173,7 @@ def main():
         raise ValueError(
             "Choose either VLM_ONESHOT or VLM_DECISION_PATH"
         )
-
+    
     if demo_enabled:
         if CARLA_SCENE not in {"clear", "blocked"}:
             raise ValueError("Invalid demo scene")
@@ -423,6 +423,7 @@ def main():
             print("[CAMERA] Persistent front camera attached")
 
         world.tick()
+        tf_navigation_reference = reference
         if demo_enabled:
             if CARLA_SCENE == "blocked":
                 obstacle_x, obstacle_y, _ = reference[DEMO_OBSTACLE_INDEX]
@@ -731,7 +732,7 @@ def main():
                 run_dir=(
                     ROOT / "outputs" / "transfuser_shadow" / run_name
                 ),
-                reference_route=reference,
+                reference_route=tf_navigation_reference,
                 start_frame_id=world.get_snapshot().frame,
                 sim_dt_s=DT,
                 sample_every_frames=10,
