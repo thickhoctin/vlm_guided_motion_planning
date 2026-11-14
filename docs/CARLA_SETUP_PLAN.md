@@ -1,5 +1,8 @@
 # CARLA 0.9.16 — Working Setup and Remaining Acceptance Checks
 
+> **CURRENT STATUS (2026-11-14):** This document retains historical P2/Nov 2 material. The active feature branch is `feature/transfuser-shadow-inference`, and the current lesson is **P15.B.1A — standalone PySide6 four-panel dashboard** (not implemented). Live TransFuser-K1 shadow inference, aligned front RGB capture and Qwen one-shot/replay already exist. Read [P15_CURRENT_STATUS_AND_DASHBOARD.md](P15_CURRENT_STATUS_AND_DASHBOARD.md) for current implementation, clear/blocked results, LiDAR/Qt plan and limitations. Do not treat old "no VLM" statements or old "P2.4 next" instructions below as the current state.
+
+
 Updated: **2026-10-31**. **CARLA server/client connection and closed-loop C++ control have been demonstrated.** This file originally described a not-yet-installed simulator; installation is no longer pending.
 
 ## Environment (developer-reported)

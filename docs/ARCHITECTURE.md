@@ -1,5 +1,8 @@
 # Architecture — Implemented Classical Planner and Planned VLM Layer
 
+> **CURRENT STATUS (2026-11-14):** This document retains historical P2/Nov 2 material. The active feature branch is `feature/transfuser-shadow-inference`, and the current lesson is **P15.B.1A — standalone PySide6 four-panel dashboard** (not implemented). Live TransFuser-K1 shadow inference, aligned front RGB capture and Qwen one-shot/replay already exist. Read [P15_CURRENT_STATUS_AND_DASHBOARD.md](P15_CURRENT_STATUS_AND_DASHBOARD.md) for current implementation, clear/blocked results, LiDAR/Qt plan and limitations. Do not treat old "no VLM" statements or old "P2.4 next" instructions below as the current state.
+
+
 Updated: **2026-11-02**. This is a **C++20 classical motion-planning research prototype** running against CARLA 0.9.16. The VLM-guided behavior layer is not implemented yet.
 
 ## Current working CARLA architecture

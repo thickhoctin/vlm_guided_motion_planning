@@ -1,5 +1,8 @@
 # November 2–15, 2026 — Demo-First MVP Sprint (P2.3 → P2.7)
 
+> **CURRENT STATUS (2026-11-14):** This document retains historical P2/Nov 2 material. The active feature branch is `feature/transfuser-shadow-inference`, and the current lesson is **P15.B.1A — standalone PySide6 four-panel dashboard** (not implemented). Live TransFuser-K1 shadow inference, aligned front RGB capture and Qwen one-shot/replay already exist. Read [P15_CURRENT_STATUS_AND_DASHBOARD.md](P15_CURRENT_STATUS_AND_DASHBOARD.md) for current implementation, clear/blocked results, LiDAR/Qt plan and limitations. Do not treat old "no VLM" statements or old "P2.4 next" instructions below as the current state.
+
+
 **Decision date:** 2026-11-02 (Europe/Berlin)  
 **Demo target:** 2026-11-15 (14 calendar days, approximate budget 30–50 focused hours; estimates, not guarantees)  
 **Priority:** Build **one truthful, working end-to-end VLM-guided CARLA demonstration** that is memorable in a technical interview. Understand VLM vs VLA, produce evidence and a short portfolio story, then return to the separate perception/material-aware robotics project.
