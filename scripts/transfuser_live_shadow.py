@@ -135,21 +135,7 @@ def run_worker(run_dir: Path, checkpoint: Path, device: str, *, follow:bool, pol
     done_marker = run_dir / "producer_done"
     processed = skipped = failures = 0
     pending = None
-    targets = record.get("route", {}).get(
-        "target_points_ego_forward_left_m", {}
-    )
-
-    if not isinstance(targets, dict) or any(
-        targets.get(str(int(distance))) is None
-        for distance in TARGET_DISTANCES_M
-    ):
-        skipped += 1
-        print(
-            f"[TF LIVE SKIP] frame={record.get('frame_id')} "
-            "reason=insufficient_route_horizon",
-            flush=True,
-        )
-
+    
     print(f"[TF LIVE] following {tail.manifest}; follow={follow}", flush=True)
     try:
         while True:
@@ -165,6 +151,21 @@ def run_worker(run_dir: Path, checkpoint: Path, device: str, *, follow:bool, pol
                 continue
             record = pending
             pending = None
+            targets = record.get("route", {}).get(
+                "target_points_ego_forward_left_m", {}
+            )
+        
+            if not isinstance(targets, dict) or any(
+                targets.get(str(int(distance))) is None
+                for distance in TARGET_DISTANCES_M
+            ):
+                skipped += 1
+                print(
+                    f"[TF LIVE SKIP] frame={record.get('frame_id')} "
+                    "reason=insufficient_route_horizon",
+                    flush=True,
+                )
+                continue
             try:
                 payload = predict_record(
                     policy=policy,

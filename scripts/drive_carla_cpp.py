@@ -1393,6 +1393,65 @@ def main():
             if actuation_mode == "direct_terminal":
                 terminal_brake_ticks += 1
             driven_frame = world.tick()
+            # Draw only the upcoming C++ reference route.
+            if step % 10 == 0:
+                ego = vehicle.get_location()
+                draw_z = ego.z + 0.20
+
+                nearest_idx = min(
+                    range(len(reference) - 1),
+                    key=lambda i: (
+                        (reference[i][0] - ego.x) ** 2
+                        + (reference[i][1] - ego.y) ** 2
+                    ),
+                )
+
+                previous = carla.Location(
+                    x=ego.x,
+                    y=ego.y,
+                    z=draw_z,
+                )
+
+                remaining_m = 30.0
+                green = carla.Color(r=0, g=255, b=0)
+
+                for x, y, _ in reference[nearest_idx + 1:]:
+                    next_point = carla.Location(
+                        x=x,
+                        y=y,
+                        z=draw_z,
+                    )
+
+                    length = math.hypot(
+                        next_point.x - previous.x,
+                        next_point.y - previous.y,
+                    )
+
+                    if length < 1e-4:
+                        continue
+
+                    if length > remaining_m:
+                        ratio = remaining_m / length
+                        next_point = carla.Location(
+                            x=previous.x + ratio * (next_point.x - previous.x),
+                            y=previous.y + ratio * (next_point.y - previous.y),
+                            z=draw_z,
+                        )
+                        length = remaining_m
+
+                    world.debug.draw_line(
+                        previous,
+                        next_point,
+                        thickness=0.08,
+                        color=green,
+                        life_time=0.6,
+                    )
+
+                    remaining_m -= length
+                    previous = next_point
+
+                    if remaining_m <= 1e-4:
+                        break
             if (
                 tf_shadow_recorder is not None
                 and tf_shadow_recorder.due(driven_frame)
@@ -1436,10 +1495,27 @@ def main():
                             sim_time_s
                         )
                         color = carla.Color(r=255, g=50, b=220)
+                        draw_z = vehicle.get_location().z + 0.45
                         locations = [
-                            carla.Location(x=x, y=y, z=z)
+                            carla.Location(x=x, y=y, z=draw_z)
                             for x, y in points
                         ]
+                        if locations:
+                            ego = vehicle.get_location()
+
+                            current_position = carla.Location(
+                                x=ego.x,
+                                y=ego.y,
+                                z=draw_z,
+                            )
+
+                            world.debug.draw_line(
+                                current_position,
+                                locations[0],
+                                thickness=0.08,
+                                color=color,
+                                life_time=0.65,
+                            )
 
                         # Individual waypoint markers
                         for location in locations:
