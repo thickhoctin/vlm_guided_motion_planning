@@ -30,6 +30,7 @@
 *.gcno
 *.profraw
 *.profdata
+*.sh
 
 # -----------------------------------------------------------------------------
 # Conda / Python (for optional dataset and evaluation scripts)

@@ -168,8 +168,8 @@ class SemanticLidar:
         blueprint.set_attribute("range", "80")
         blueprint.set_attribute("channels", "32")
         blueprint.set_attribute("points_per_second", "56000")
-        blueprint.set_attribute("rotation_frequency", "10")
-        blueprint.set_attribute("sensor_tick", "0.1")
+        blueprint.set_attribute("rotation_frequency", "20")
+        blueprint.set_attribute("sensor_tick", "0.0")
         mount = carla.Transform(
             carla.Location(x=0.0, y=0.0, z=2.5),
             carla.Rotation(pitch=0.0, yaw=0.0, roll=0.0),

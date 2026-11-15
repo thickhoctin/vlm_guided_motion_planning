@@ -1,6 +1,16 @@
 import sys
+import argparse
+from pathlib import Path
+import time
 
-from PySide6.QtCore import Qt
+import pyqtgraph as pg
+
+from PySide6.QtCore import Qt, QTimer
+from scripts.dashboard_stream import read_lidar_snapshot
+from scripts.dashboard_lidar import (
+    decode_semantic_lidar,
+    to_bev_coordinates,
+)
 from PySide6.QtWidgets import(
     QApplication,
     QGroupBox,
@@ -20,8 +30,14 @@ def make_panel(title: str, content: QWidget) ->QGroupBox:
     return panel
 
 class DashboardWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, run_dir: Path | None = None):
         super().__init__()
+        self.lidar_path = (
+            run_dir / "latest_lidar.bin"
+            if run_dir is not None else None
+        )
+        self.last_lidar_frame = -1
+        self.last_lidar_wall_time = None
 
         self.setWindowTitle("CARLA Autonomous Driving Dashboard")
         self.resize(1200, 720)
@@ -39,10 +55,67 @@ class DashboardWindow(QMainWindow):
         root_layout.addWidget(horizontal)
 
         # Left: bird's-eye Sensor visualization
-        self.map_label = QLabel("BEV environment view\nNot connected")
-        self.map_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # self.map_label = QLabel("BEV environment view\nNot connected")
+        # self.map_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        horizontal.addWidget(make_panel("Environment — Bird's-eye View", self.map_label))
+        # horizontal.addWidget(make_panel("Environment — Bird's-eye View", self.map_label))
+        bev_container = QWidget()
+        bev_layout = QVBoxLayout(bev_container)
+        # 2 dimentional plotting widget
+        self.bev_plot = pg.PlotWidget()
+        self.bev_plot.setBackground("#0F172A")
+        # Configure the axes.
+        self.bev_plot.setLabel("bottom", "Right", units="m")
+        self.bev_plot.setLabel("left", "Forward", units="m")
+        self.bev_plot.showGrid(
+            x=True,
+            y=True,
+            alpha=0.2,
+        )
+        self.bev_plot.setAspectLocked(True)
+        # Initial visible area around the ego.
+        self.bev_plot.setXRange(-40, 40, padding=0)
+        self.bev_plot.setYRange(-60, 60, padding=0)
+        self.lidar_points = pg.ScatterPlotItem(
+            size=3,
+            pen=None,
+            brush=pg.mkBrush(103,232,249,210),
+            pxMode=True,
+        )
+        self.bev_plot.addItem(self.lidar_points)
+        # Draw a stationary ego outline in metres.
+        # Width = 1.9m, length = 4.5m.
+        self.bev_plot.plot(
+            [-0.95, 0.95, 0.95, -0.95, -0.95],
+            [-2.25, -2.25, 2.25, 2.25, -2.25],
+            pen=pg.mkPen("#60A5FA", width=2),
+        )
+
+        # Arrow showing the forward direction.
+        self.bev_plot.plot(
+            [0.0, 0.0],
+            [2.25, 4.0],
+            pen=pg.mkPen("#93C5FD", width=2),
+        )
+
+        # Label near the ego vehicle.
+        ego_label = pg.TextItem(
+            "EGO",
+            color="#93C5FD",
+        )
+        ego_label.setPos(2.0, 0.0)
+        self.bev_plot.addItem(ego_label)
+
+        # Display frame information beneath the plot.
+        self.bev_status = QLabel("Waiting for LiDAR data")
+        self.bev_status.setMinimumHeight(24)
+
+        bev_layout.addWidget(self.bev_plot, stretch=1)
+        bev_layout.addWidget(self.bev_status)
+
+        horizontal.addWidget(
+            make_panel("Environment — Bird's-eye View", bev_container)
+        )
 
         # Right: 3 indipendently resiable panels
         right = QSplitter(Qt.Orientation.Vertical)
@@ -107,10 +180,64 @@ class DashboardWindow(QMainWindow):
                 background-color: #334155;
             }
         """)
+        self.lidar_timer = QTimer(self)
+        self.lidar_timer.timeout.connect(self.refresh_lidar)
+        self.lidar_timer.start(33)
+    def refresh_lidar(self)->None:
+        if self.lidar_path is None:
+            self.bev_status.setText("No run directory selected")
+            return
+        try:
+            snapshot = read_lidar_snapshot(self.lidar_path)
+        except FileNotFoundError:
+            self.bev_status.setText("Waiting for first LiDAR snapshot")
+            return
+        except (OSError, ValueError) as exc:
+            self.bev_status.setText(f"LiDAR read error: {exc}")
+            return
+
+        frame_id = snapshot["frame_id"]
+        # Unchange frame no need to redraw
+        if frame_id == self.last_lidar_frame:
+            if(self.last_lidar_wall_time is not None
+               and time.monotonic() - self.last_lidar_wall_time > 2.0):
+                self.bev_status.setText(f"Frame {frame_id} | source paused or stale")
+            return
+        try:
+            # Decode binary point records.
+            points = decode_semantic_lidar(snapshot["raw_data"])
+            # Convert from LiDAR sensor coordinates to BEV axes.
+            right_m, forward_m = to_bev_coordinates(points)
+
+            # Update the graphical point cloud.
+            self.lidar_points.setData(
+                x=right_m,
+                y=forward_m,
+            )
+        except (TypeError, ValueError) as exc:
+            self.bev_status.setText(f"Invalid LiDAR points: {exc}")
+            return
+        self.last_lidar_frame = frame_id
+        self.last_lidar_wall_time = time.monotonic()
+
+        self.bev_status.setText(
+            f"Frame {frame_id} | "
+            f"{len(points)} points | "
+            f"Sim {snapshot['timestamp_s']:.2f}s"
+        )
 
 def  main():
-    app = QApplication(sys.argv)
-    window = DashboardWindow()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--run-dir",
+        type=Path,
+        default=None,
+        help="CARLA run directory containing latest_lidar.bin",
+    )
+    args = parser.parse_args()
+
+    app = QApplication([sys.argv[0]])
+    window = DashboardWindow(run_dir=args.run_dir)
     window.show()
     sys.exit(app.exec())
 
