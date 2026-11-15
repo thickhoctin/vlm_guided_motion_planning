@@ -63,7 +63,7 @@ from scripts.drive_metrics import (
     LongitudinalMetricsAccumulator,
 )
 from scripts.vehicle_setup import read_vehicle_geometry
-
+from scripts.dashboard_stream import LatestLidarPublisher
 
 
 
@@ -273,6 +273,8 @@ def main():
 
     front_camera = None
     semantic_lidar = None
+    lidar_publisher = None
+    last_published_lidar_frame = -1
     event_sensors = None
     
     collision_count = 0
@@ -733,6 +735,8 @@ def main():
                 )
 
             print("[TURN ROUTE] Green route drawn in CARLA")
+
+        # Init TF Recorder
         if TF_SHADOW_RECORD:
             if front_camera is None:
                 raise RuntimeError("Front camera required for TransFuser")
@@ -777,6 +781,26 @@ def main():
                     stderr=subprocess.STDOUT,
                 )
                 print(f"[TF LIVE] GPU worker launched; log={log_path}")
+        # Init dashboard lidar recorder
+        if DASHBOARD_LIDAR:
+            if tf_shadow_recorder is not None:
+                stream_dir = tf_shadow_recorder.run_dir
+            else:
+                stream_dir = (
+                    ROOT
+                    / "outputs"
+                    / "dashboard"
+                    / f"run_{int(time.time() * 1000)}_{os.getpid()}"
+                )
+
+            lidar_publisher = LatestLidarPublisher(
+                stream_dir / "latest_lidar.bin"
+            )
+
+            print(
+                f"[LIDAR STREAM] {lidar_publisher.path}",
+                flush=True,
+            )
 
         # Allow model init
         for remaining in range(12, 0, -1):
@@ -793,6 +817,8 @@ def main():
             time.sleep(1.0)
         # Reset time
         drive_start_wall = time.perf_counter()
+
+        # Start driving
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
@@ -1410,17 +1436,28 @@ def main():
             if actuation_mode == "direct_terminal":
                 terminal_brake_ticks += 1
             driven_frame = world.tick()
-            # Setup lidar
-            if semantic_lidar is not None and step % 20 == 0:
+            # Test lidar
+            # if semantic_lidar is not None and step % 20 == 0:
+            #     scan = semantic_lidar.buffer.latest()
+
+            #     if scan is not None:
+            #         print(
+            #             f"[LIDAR] frame={scan.frame_id} "
+            #             f"points={len(scan.raw_data) // 24} "
+            #             f"timestamp={scan.timestamp_s:.3f}s",
+            #             flush=True,
+            #         )
+            # Test lidar publisher
+            if lidar_publisher is not None and semantic_lidar is not None:
                 scan = semantic_lidar.buffer.latest()
 
-                if scan is not None:
-                    print(
-                        f"[LIDAR] frame={scan.frame_id} "
-                        f"points={len(scan.raw_data) // 24} "
-                        f"timestamp={scan.timestamp_s:.3f}s",
-                        flush=True,
-                    )
+                if (
+                    scan is not None
+                    and scan.frame_id > last_published_lidar_frame
+                    and scan.frame_id <= driven_frame
+                ):
+                    if lidar_publisher.publish(scan):
+                        last_published_lidar_frame = scan.frame_id
             # Draw only the upcoming C++ reference route.
             if step % 10 == 0:
                 ego = vehicle.get_location()
@@ -1877,6 +1914,13 @@ def main():
         # Close collision and lane sensors
         if event_sensors is not None:
             event_sensors.close()
+        # Close lidar publisher
+        if lidar_publisher is not None:
+            lidar_publisher.close()
+            print(
+                f"[LIDAR STREAM] errors={lidar_publisher.errors}",
+                flush=True,
+            )
         # Close lidar
         if semantic_lidar is not None:
             semantic_lidar.close()
