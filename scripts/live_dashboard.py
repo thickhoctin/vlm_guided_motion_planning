@@ -6,7 +6,10 @@ import time
 import pyqtgraph as pg
 
 from PySide6.QtCore import Qt, QTimer
-from scripts.dashboard_stream import read_lidar_snapshot
+from scripts.dashboard_stream import (
+    read_lidar_snapshot,
+    read_rgb_snapshot,
+)
 from scripts.dashboard_lidar import (
     decode_semantic_lidar,
     to_bev_coordinates,
@@ -21,6 +24,8 @@ from PySide6.QtWidgets import(
     QVBoxLayout,
     QWidget,
 )
+from PySide6.QtGui import QImage, QPixmap
+
 
 def make_panel(title: str, content: QWidget) ->QGroupBox:
     """Create a titled panel"""
@@ -28,6 +33,37 @@ def make_panel(title: str, content: QWidget) ->QGroupBox:
     layout = QVBoxLayout(panel)
     layout.addWidget(content)
     return panel
+
+
+class CameraPreviewLabel(QLabel):
+    """Display a camera image without stretching its aspect ratio."""
+
+    def __init__(self):
+        super().__init__("Waiting for RGB camera")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(1, 1)
+        self._image = None
+
+    def set_image(self, image: QImage) -> None:
+        self._image = image
+        self._rescale()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._rescale()
+
+    def _rescale(self) -> None:
+        if self._image is None:
+            return
+
+        pixmap = QPixmap.fromImage(self._image)
+        scaled = pixmap.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.setPixmap(scaled)
+
 
 class DashboardWindow(QMainWindow):
     def __init__(self, run_dir: Path | None = None):
@@ -38,6 +74,16 @@ class DashboardWindow(QMainWindow):
         )
         self.last_lidar_frame = -1
         self.last_lidar_wall_time = None
+
+        self.rgb_path = (
+            run_dir / "latest_rgb.bin"
+            if run_dir is not None
+            else None
+        )
+
+        self.last_rgb_frame = -1
+        self.last_rgb_mtime_ns = -1
+        self.last_rgb_wall_time = None
 
         self.setWindowTitle("CARLA Autonomous Driving Dashboard")
         self.resize(1200, 720)
@@ -121,9 +167,22 @@ class DashboardWindow(QMainWindow):
         right = QSplitter(Qt.Orientation.Vertical)
         right.setChildrenCollapsible(False)
 
-        self.camera_label = QLabel("Front camera not connected")
-        self.camera_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        right.addWidget(make_panel("Front RGB Camera", self.camera_label))
+        # self.camera_label = QLabel("Front camera not connected")
+        # self.camera_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # right.addWidget(make_panel("Front RGB Camera", self.camera_label))
+        self.camera_label = CameraPreviewLabel()
+
+        self.camera_status = QLabel("RGB not connected")
+
+        camera_container = QWidget()
+        camera_layout = QVBoxLayout(camera_container)
+
+        camera_layout.addWidget(self.camera_label, stretch=1)
+        camera_layout.addWidget(self.camera_status)
+
+        right.addWidget(
+            make_panel("Front RGB Camera", camera_container)
+        )
 
         # Qwen raw response panel
         self.qwen_output = QPlainTextEdit()
@@ -182,7 +241,9 @@ class DashboardWindow(QMainWindow):
         """)
         self.lidar_timer = QTimer(self)
         self.lidar_timer.timeout.connect(self.refresh_lidar)
+        self.lidar_timer.timeout.connect(self.refresh_camera)
         self.lidar_timer.start(33)
+
     def refresh_lidar(self)->None:
         if self.lidar_path is None:
             self.bev_status.setText("No run directory selected")
@@ -225,6 +286,71 @@ class DashboardWindow(QMainWindow):
             f"{len(points)} points | "
             f"Sim {snapshot['timestamp_s']:.2f}s"
         )
+    
+    def refresh_camera(self) -> None:
+        if self.rgb_path is None:
+            return
+
+        try:
+            mtime_ns = self.rgb_path.stat().st_mtime_ns
+
+        except FileNotFoundError:
+            self.camera_status.setText("Waiting for RGB stream")
+            return
+
+        except OSError as exc:
+            self.camera_status.setText(f"RGB stat error: {exc}")
+            return
+
+        # No new file: keep the current image.
+        if mtime_ns == self.last_rgb_mtime_ns:
+            if (
+                self.last_rgb_wall_time is not None
+                and time.monotonic() - self.last_rgb_wall_time > 2.0
+            ):
+                self.camera_status.setText(
+                    f"Frame {self.last_rgb_frame} | paused/stale"
+                )
+            return
+
+        try:
+            snapshot = read_rgb_snapshot(self.rgb_path)
+
+            if snapshot["frame_id"] <= self.last_rgb_frame:
+                return
+
+            width = snapshot["width"]
+            height = snapshot["height"]
+
+            # CARLA BGRA on little-endian WSL2 matches
+            # QImage's ARGB32 memory representation.
+            image = QImage(
+                snapshot["bgra"],
+                width,
+                height,
+                width * 4,
+                QImage.Format.Format_ARGB32,
+            ).copy()
+
+            if image.isNull():
+                raise ValueError("QImage construction failed")
+
+        except (OSError, ValueError, TypeError) as exc:
+            self.camera_status.setText(f"RGB error: {exc}")
+            return
+
+        self.camera_label.set_image(image)
+
+        self.last_rgb_frame = snapshot["frame_id"]
+        self.last_rgb_mtime_ns = mtime_ns
+        self.last_rgb_wall_time = time.monotonic()
+
+        self.camera_status.setText(
+            f"Frame {snapshot['frame_id']} | "
+            f"{width}x{height} | "
+            f"Sim {snapshot['timestamp_s']:.2f}s"
+        )
+
 
 def  main():
     parser = argparse.ArgumentParser()

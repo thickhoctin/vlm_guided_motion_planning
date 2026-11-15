@@ -9,7 +9,10 @@ MAGIC = b"SLDR"
 VERSION = 1
 POINT_SIZE = 24
 
-def encoder_lidar_snapshot(frame) -> bytes:
+RGB_HEADER = struct.Struct("<4sIQdII")
+RGB_MAGIC = b"RGBF"
+
+def encode_lidar_snapshot(frame) -> bytes:
     frame_id = int(frame.frame_id)
     timestamp = float(frame.timestamp_s)
     x, y, z = map(float, frame.sensor_world_xyz_m)
@@ -57,10 +60,11 @@ def decode_lidar_snapshot(payload: bytes) -> dict:
 def read_lidar_snapshot(path: Path) -> dict:
     return decode_lidar_snapshot(Path(path).read_bytes())
 
-class LatestLidarPublisher:
-    def __init__(self, path: Path):
+class LatestSnapshotPublisher:
+    def __init__(self, path: Path, encoder):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._encoder = encoder
 
         self._condition = Condition()
         self._pending = None
@@ -98,7 +102,7 @@ class LatestLidarPublisher:
                 self._pending = None
             try:
                 temporary.write_bytes(
-                    encoder_lidar_snapshot(frame)
+                    self._encoder(frame)
                 )
                 os.replace(temporary, self.path)
             except (OSError, ValueError, struct.error) as exc:
@@ -118,3 +122,68 @@ class LatestLidarPublisher:
             raise RuntimeError(
                 "LiDAR publisher did not stop"
             )
+
+def encode_rgb_snapshot(frame) -> bytes:
+    """Serialize an existing RGBFrame in BGRA format."""
+    width = int(frame.width)
+    height = int(frame.height)
+    frame_id = int(frame.frame_id)
+    timestamp = float(frame.timestamp_s)
+
+    if not (0 < width <= 4096 and 0 < height <= 4096):
+        raise ValueError("Invalid camera dimensions")
+
+    if frame_id < 0 or not math.isfinite(timestamp):
+        raise ValueError("Invalid camera metadata")
+
+    if len(frame.bgra) != width * height * 4:
+        raise ValueError("Invalid BGRA byte count")
+
+    return (
+        RGB_HEADER.pack(
+            RGB_MAGIC, VERSION,
+            frame_id, timestamp, width, height,
+        )
+        + frame.bgra
+    )
+
+def decode_rgb_snapshot(payload: bytes) -> dict:
+    if len(payload) < RGB_HEADER.size:
+        raise ValueError("Truncated RGB header")
+
+    magic, version, frame_id, timestamp, width, height = (
+        RGB_HEADER.unpack_from(payload)
+    )
+
+    if magic != RGB_MAGIC or version != VERSION:
+        raise ValueError("Unknown RGB snapshot format")
+
+    if not (0 < width <= 4096 and 0 < height <= 4096):
+        raise ValueError("Invalid camera dimensions")
+
+    if not math.isfinite(timestamp):
+        raise ValueError("Invalid camera timestamp")
+
+    bgra = payload[RGB_HEADER.size:]
+
+    if len(bgra) != width * height * 4:
+        raise ValueError("Invalid RGB payload size")
+
+    return {
+        "frame_id": frame_id,
+        "timestamp_s": timestamp,
+        "width": width,
+        "height": height,
+        "bgra": bgra,
+    }
+def read_rgb_snapshot(path: Path) -> dict:
+    return decode_rgb_snapshot(Path(path).read_bytes())
+
+class LatestLidarPublisher(LatestSnapshotPublisher):
+    def __init__(self, path: Path):
+        super().__init__(path, encode_lidar_snapshot)
+
+
+class LatestRGBPublisher(LatestSnapshotPublisher):
+    def __init__(self, path: Path):
+        super().__init__(path, encode_rgb_snapshot)

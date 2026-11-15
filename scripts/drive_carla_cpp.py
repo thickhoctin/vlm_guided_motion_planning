@@ -63,7 +63,10 @@ from scripts.drive_metrics import (
     LongitudinalMetricsAccumulator,
 )
 from scripts.vehicle_setup import read_vehicle_geometry
-from scripts.dashboard_stream import LatestLidarPublisher
+from scripts.dashboard_stream import (
+    LatestLidarPublisher,
+    LatestRGBPublisher,
+)
 
 
 
@@ -150,8 +153,8 @@ USE_REAR_AXLE = os.environ.get(
 CARLA_FAST_STEER = (
     os.environ.get("CARLA_FAST_STEER", "0") == "1"
 )
-DASHBOARD_LIDAR = (
-    os.environ.get("DASHBOARD_LIDAR", "0") == "1"
+DASHBOARD = (
+    os.environ.get("DASHBOARD", "0") == "1"
 )
 
 STOP_THRESHOLDS = StopThresholds(
@@ -276,6 +279,8 @@ def main():
     lidar_publisher = None
     last_published_lidar_frame = -1
     event_sensors = None
+    rgb_publisher = None
+    last_published_rgb_frame = -1
     
     collision_count = 0
     lane_invasion_count = 0
@@ -429,7 +434,7 @@ def main():
             )
             print("[CAMERA] Persistent front camera attached")
         # Init Lidar
-        if DASHBOARD_LIDAR:
+        if DASHBOARD:
             semantic_lidar = SemanticLidar(
                 world,
                 vehicle,
@@ -782,7 +787,7 @@ def main():
                 )
                 print(f"[TF LIVE] GPU worker launched; log={log_path}")
         # Init dashboard lidar recorder
-        if DASHBOARD_LIDAR:
+        if DASHBOARD:
             if tf_shadow_recorder is not None:
                 stream_dir = tf_shadow_recorder.run_dir
             else:
@@ -801,6 +806,10 @@ def main():
                 f"[LIDAR STREAM] {lidar_publisher.path}",
                 flush=True,
             )
+            rgb_publisher = LatestRGBPublisher(
+                stream_dir / "latest_rgb.bin"
+            )
+            print(f"[RGB STREAM] {rgb_publisher.path}")
 
         # Allow model init
         for remaining in range(12, 0, -1):
@@ -1447,7 +1456,7 @@ def main():
             #             f"timestamp={scan.timestamp_s:.3f}s",
             #             flush=True,
             #         )
-            # Test lidar publisher
+            # Lidar publisher
             if lidar_publisher is not None and semantic_lidar is not None:
                 scan = semantic_lidar.buffer.latest()
 
@@ -1458,6 +1467,16 @@ def main():
                 ):
                     if lidar_publisher.publish(scan):
                         last_published_lidar_frame = scan.frame_id
+            # Camera publisher
+            if rgb_publisher is not None and front_camera is not None:
+                frame = front_camera.buffer.latest()
+
+                if (
+                    frame is not None
+                    and last_published_rgb_frame < frame.frame_id <= driven_frame
+                ):
+                    if rgb_publisher.publish(frame):
+                        last_published_rgb_frame = frame.frame_id
             # Draw only the upcoming C++ reference route.
             if step % 10 == 0:
                 ego = vehicle.get_location()
@@ -1900,6 +1919,14 @@ def main():
             )
         if tf_live_log is not None:
             tf_live_log.close()
+        # Close camera publisher
+        if rgb_publisher is not None:
+            rgb_publisher.close()
+
+            print(
+                f"[RGB STREAM] errors={rgb_publisher.errors}",
+                flush=True,
+            )
         # Close camera
         if front_camera is not None:
             last_frame = front_camera.buffer.latest()
