@@ -3,7 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path 
-from threading import Condition
+from threading import (Condition, Lock)
 import time
 
 @dataclass(frozen=True)
@@ -111,6 +111,85 @@ class FrontCamera:
             sensor = self.sensor
             self.sensor = None
 
+            try:
+                sensor.stop()
+            finally:
+                sensor.destroy()
+
+@dataclass(frozen=True)
+class SematicLidarFrame:
+    frame_id:int
+    timestamp_s:float
+    raw_data: bytes
+    sensor_world_xyz_m:tuple[float, float, float]
+    sensor_yaw_deg: float
+
+class SemanticLidarBuffer:
+    def __init__(self, max_frames: int = 4):
+        if max_frames < 1:
+            raise ValueError("max_frames must be positive")
+        self._frames = deque(maxlen=max_frames)
+        self._lock = Lock()
+        self._closed = False
+    def on_measurement(self, measurement) -> None:
+        transform = measurement.transform
+        location = transform.location
+        frame = SematicLidarFrame(
+            frame_id=int(measurement.frame),
+            timestamp_s=float(measurement.timestamp),
+            raw_data=bytes(measurement.raw_data),
+            sensor_world_xyz_m=(
+                float(location.x),
+                float(location.y),
+                float(location.z),
+            ),
+            sensor_yaw_deg=float(transform.rotation.yaw),
+        )
+        with self._lock:
+            if not self._closed:
+                self._frames.append(frame)
+    def latest(self) -> SematicLidarFrame | None:
+        with self._lock:
+            return self._frames[-1] if self._frames else None
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+
+class SemanticLidar:
+    """CARLA Semantic LiDAR sensor attached to the ego vehicle."""
+    def __init__(self, world, vehicle, *, max_frames = 4):
+        import carla
+        self.buffer = SemanticLidarBuffer(max_frames)
+        self.sensor = None
+
+        blueprint = world.get_blueprint_library().find(
+            "sensor.lidar.ray_cast_semantic"
+        )
+        blueprint.set_attribute("range", "80")
+        blueprint.set_attribute("channels", "32")
+        blueprint.set_attribute("points_per_second", "56000")
+        blueprint.set_attribute("rotation_frequency", "10")
+        blueprint.set_attribute("sensor_tick", "0.1")
+        mount = carla.Transform(
+            carla.Location(x=0.0, y=0.0, z=2.5),
+            carla.Rotation(pitch=0.0, yaw=0.0, roll=0.0),
+        )
+        sensor = world.spawn_actor(
+            blueprint,
+            mount,
+            attach_to=vehicle,
+        )
+        self.sensor = sensor
+        try:
+            sensor.listen(self.buffer.on_measurement)
+        except Exception:
+            self.close()
+            raise
+    def close(self) -> None:
+        self.buffer.close()
+        if self.sensor is not None:
+            sensor = self.sensor
+            self.sensor = None
             try:
                 sensor.stop()
             finally:

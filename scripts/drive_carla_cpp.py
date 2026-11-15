@@ -40,7 +40,7 @@ from scripts.vlm_demo import (
     load_vlm_maneuver,
     select_demo_route,
 )
-from scripts.sensor_manager import FrontCamera
+from scripts.sensor_manager import FrontCamera, SemanticLidar
 from scripts.event_sensors import DrivingEventSensors
 from scripts.transfuser_observation import (
     TransfuserShadowRecorder,
@@ -149,6 +149,9 @@ USE_REAR_AXLE = os.environ.get(
 ) == "1"
 CARLA_FAST_STEER = (
     os.environ.get("CARLA_FAST_STEER", "0") == "1"
+)
+DASHBOARD_LIDAR = (
+    os.environ.get("DASHBOARD_LIDAR", "0") == "1"
 )
 
 STOP_THRESHOLDS = StopThresholds(
@@ -269,6 +272,7 @@ def main():
     obstacle = None
 
     front_camera = None
+    semantic_lidar = None
     event_sensors = None
     
     collision_count = 0
@@ -414,6 +418,7 @@ def main():
             f"[EXPERIMENT] planner_mode={PLANNER_MODE} "
             f"accel_policy={ACKERMANN_ACCEL_POLICY}"
         )
+        # Init camera
         if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD:
             front_camera = FrontCamera(
                 world,
@@ -421,6 +426,14 @@ def main():
                 max_frames=64,
             )
             print("[CAMERA] Persistent front camera attached")
+        # Init Lidar
+        if DASHBOARD_LIDAR:
+            semantic_lidar = SemanticLidar(
+                world,
+                vehicle,
+                max_frames=4,
+            )
+            print("[LIDAR] Semantic LiDAR attached", flush=True)
 
         world.tick()
         tf_navigation_reference = reference
@@ -1397,6 +1410,17 @@ def main():
             if actuation_mode == "direct_terminal":
                 terminal_brake_ticks += 1
             driven_frame = world.tick()
+            # Setup lidar
+            if semantic_lidar is not None and step % 20 == 0:
+                scan = semantic_lidar.buffer.latest()
+
+                if scan is not None:
+                    print(
+                        f"[LIDAR] frame={scan.frame_id} "
+                        f"points={len(scan.raw_data) // 24} "
+                        f"timestamp={scan.timestamp_s:.3f}s",
+                        flush=True,
+                    )
             # Draw only the upcoming C++ reference route.
             if step % 10 == 0:
                 ego = vehicle.get_location()
@@ -1853,6 +1877,9 @@ def main():
         # Close collision and lane sensors
         if event_sensors is not None:
             event_sensors.close()
+        # Close lidar
+        if semantic_lidar is not None:
+            semantic_lidar.close()
         if vehicle is not None:
             try:
                 vehicle.apply_control(
