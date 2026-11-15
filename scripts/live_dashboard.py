@@ -2,6 +2,8 @@ import sys
 import argparse
 from pathlib import Path
 import time
+import json
+import math
 
 import pyqtgraph as pg
 
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import(
     QWidget,
 )
 from PySide6.QtGui import QImage, QPixmap
+from scripts.dashboard_tf import tf_prediction_to_bev
 
 
 def make_panel(title: str, content: QWidget) ->QGroupBox:
@@ -85,6 +88,19 @@ class DashboardWindow(QMainWindow):
         self.last_rgb_mtime_ns = -1
         self.last_rgb_wall_time = None
 
+        self.tf_path = (
+            run_dir / "latest_prediction.json"
+            if run_dir is not None
+            else None
+        )
+
+        self.current_lidar = None
+        self.tf_prediction = None
+        self.tf_mtime_ns = None
+        self.last_tf_plot_key = None
+        self.tf_point_count = 0
+        self.tf_max_age_s = 3.0
+
         self.setWindowTitle("CARLA Autonomous Driving Dashboard")
         self.resize(1200, 720)
         self.setMinimumSize(800, 400)
@@ -129,6 +145,14 @@ class DashboardWindow(QMainWindow):
             pxMode=True,
         )
         self.bev_plot.addItem(self.lidar_points)
+        # Create a line that receive the predicted coordinates
+        self.tf_curve = self.bev_plot.plot(
+            [],
+            [],
+            pen=pg.mkPen("#EF4444", width=3),
+        )
+
+        self.tf_curve.setZValue(10)
         # Draw a stationary ego outline in metres.
         # Width = 1.9m, length = 4.5m.
         self.bev_plot.plot(
@@ -191,6 +215,12 @@ class DashboardWindow(QMainWindow):
 
         # TF
         self.tf_label = QLabel("TransFuser not connected")
+        self.tf_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft
+            | Qt.AlignmentFlag.AlignTop
+        )
+        self.tf_label.setWordWrap(True)
+        self.tf_label.setMargin(10)
         self.tf_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         right.addWidget(make_panel("TransFuser — Trajectory", self.tf_label))
 
@@ -242,6 +272,7 @@ class DashboardWindow(QMainWindow):
         self.lidar_timer = QTimer(self)
         self.lidar_timer.timeout.connect(self.refresh_lidar)
         self.lidar_timer.timeout.connect(self.refresh_camera)
+        self.lidar_timer.timeout.connect(self.refresh_tf)
         self.lidar_timer.start(33)
 
     def refresh_lidar(self)->None:
@@ -278,6 +309,7 @@ class DashboardWindow(QMainWindow):
         except (TypeError, ValueError) as exc:
             self.bev_status.setText(f"Invalid LiDAR points: {exc}")
             return
+        self.current_lidar = snapshot
         self.last_lidar_frame = frame_id
         self.last_lidar_wall_time = time.monotonic()
 
@@ -350,6 +382,134 @@ class DashboardWindow(QMainWindow):
             f"{width}x{height} | "
             f"Sim {snapshot['timestamp_s']:.2f}s"
         )
+    
+    def refresh_tf(self) -> None:
+        """Draw the latest valid TF proposal in the current LiDAR frame."""
+
+        if self.tf_path is None:
+            self.tf_label.setText("No run directory selected")
+            return
+
+        if self.current_lidar is None:
+            self.tf_label.setText("Waiting for LiDAR pose")
+            return
+
+        try:
+            modified_ns = self.tf_path.stat().st_mtime_ns
+
+            # Load the JSON only when the prediction file changes.
+            if modified_ns != self.tf_mtime_ns:
+                prediction = json.loads(
+                    self.tf_path.read_text(encoding="utf-8")
+                )
+
+                if not isinstance(prediction, dict):
+                    raise ValueError("Prediction must be a JSON object")
+
+                self.tf_prediction = prediction
+                self.tf_mtime_ns = modified_ns
+
+        except FileNotFoundError:
+            self.tf_curve.setData([], [])
+            self.tf_label.setText(
+                "Waiting for TransFuser prediction\n"
+                "Requires TF_SHADOW_LIVE=1"
+            )
+            return
+
+        except (OSError, ValueError) as exc:
+            self.tf_curve.setData([], [])
+            self.tf_label.setText(f"TF read error: {exc}")
+            return
+
+        prediction = self.tf_prediction
+        lidar = self.current_lidar
+
+        if prediction is None:
+            return
+
+        try:
+            # Both timestamps refer to CARLA simulation time.
+            age_s = (
+                float(lidar["timestamp_s"])
+                - float(prediction["capture_sim_time_s"])
+            )
+
+            if not math.isfinite(age_s):
+                raise ValueError("Non-finite prediction age")
+
+            # The LiDAR snapshot is older than this TF prediction.
+            if age_s < 0:
+                self.tf_curve.setData([], [])
+                self.last_tf_plot_key = None
+                self.tf_label.setText(
+                    "Waiting for LiDAR to catch up"
+                )
+                return
+
+            if age_s > self.tf_max_age_s:
+                self.tf_curve.setData([], [])
+                self.last_tf_plot_key = None
+                self.tf_label.setText(
+                    f"TF prediction stale: {age_s:.2f} sim s\n"
+                    "Trajectory hidden"
+                )
+                return
+
+            # Reproject whenever LiDAR OR TF advances.
+            plot_key = (
+                lidar["frame_id"],
+                self.tf_mtime_ns,
+            )
+
+            if plot_key != self.last_tf_plot_key:
+                right_m, forward_m = tf_prediction_to_bev(
+                    prediction,
+                    lidar,
+                    max_age_s=self.tf_max_age_s,
+                )
+
+                self.tf_curve.setData(
+                    right_m,
+                    forward_m,
+                )
+
+                self.tf_point_count = len(right_m)
+                self.last_tf_plot_key = plot_key
+
+            inference_ms = (
+                float(prediction["inference_wall_s"]) * 1000
+            )
+
+            if not math.isfinite(inference_ms):
+                raise ValueError("Non-finite inference time")
+
+            source_paused = (
+                self.last_lidar_wall_time is not None
+                and time.monotonic() - self.last_lidar_wall_time > 2.0
+            )
+
+            status = "PAUSED / REPLAY" if source_paused else "LIVE"
+
+            self.tf_label.setText(
+                "TRANSFUSER — SHADOW ONLY\n"
+                f"Status: {status}\n"
+                f"TF source frame: {prediction['frame_id']}\n"
+                f"LiDAR frame: {lidar['frame_id']}\n"
+                f"Prediction age: {age_s:.2f} sim s\n"
+                f"Inference: {inference_ms:.0f} ms\n"
+                f"Future poses displayed: {self.tf_point_count}\n"
+                f"Rig matched: "
+                f"{prediction.get('model_sensor_rig_matched', False)}\n"
+                f"Control applied: "
+                f"{prediction.get('control_applied', False)}"
+            )
+
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            self.tf_curve.setData([], [])
+            self.last_tf_plot_key = None
+            self.tf_label.setText(f"Invalid TF prediction: {exc}")
+
 
 
 def  main():

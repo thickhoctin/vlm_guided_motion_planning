@@ -426,7 +426,7 @@ def main():
             f"accel_policy={ACKERMANN_ACCEL_POLICY}"
         )
         # Init camera
-        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD:
+        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD or DASHBOARD:
             front_camera = FrontCamera(
                 world,
                 vehicle,
