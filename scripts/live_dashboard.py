@@ -129,11 +129,11 @@ class DashboardWindow(QMainWindow):
         # Configure the axes.
         self.bev_plot.setLabel("bottom", "Right", units="m")
         self.bev_plot.setLabel("left", "Forward", units="m")
-        self.bev_plot.showGrid(
-            x=True,
-            y=True,
-            alpha=0.2,
-        )
+        # self.bev_plot.showGrid(
+        #     x=True,
+        #     y=True,
+        #     alpha=0.2,
+        # )
         self.bev_plot.setAspectLocked(True)
         # Initial visible area around the ego.
         self.bev_plot.setXRange(-40, 40, padding=0)

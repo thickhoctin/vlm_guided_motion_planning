@@ -9,6 +9,7 @@ from unsloth import FastVisionModel
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForMultimodalLM
 import os
+import statistics
 
 MODEL_ID = os.environ.get(
     "VLM_MODEL_ID",
@@ -140,7 +141,9 @@ def main():
         }
     ]
     print("Loading model:", MODEL_ID)
-
+    # Measure a start up time
+    torch.cuda.synchronize()
+    load_start = time.perf_counter()
     # processor = AutoProcessor.from_pretrained(MODEL_ID)
     model, processor = FastVisionModel.from_pretrained(
         MODEL_ID,
@@ -149,11 +152,17 @@ def main():
     )
     FastVisionModel.for_inference(model)
     model.eval()
+    torch.cuda.synchronize()
+    load_seconds = time.perf_counter() - load_start
+    print(f"[PROFILE] model_load_s={load_seconds:.3f}")
+    print("[PROFILE] device_map=", getattr(model, "hf_device_map","not_exposed"))
+
     if not getattr(model, "peft_config", None):
         raise RuntimeError("LoRA adapter was not loaded")
 
     print("[VLM] Active LoRA:", list(model.peft_config.keys()))
-
+    torch.cuda.synchronize()
+    preprocess_start = time.perf_counter()
     inputs = processor.apply_chat_template(
         messages,
         tokenize=True,
@@ -161,24 +170,94 @@ def main():
         return_dict=True,
         return_tensors="pt",
     ).to(model.device)
+    torch.cuda.synchronize()
+    preprocess_seconds = time.perf_counter() - preprocess_start
+    print(f"[PROFILE] preprocess_s={preprocess_seconds}")
     print("Processor keys:", list(inputs.keys()))
 
     if "pixel_values" not in inputs:
         raise RuntimeError("VLM did not receive image pixels!")
 
     print("Image tensor:", inputs["pixel_values"].shape)
-    torch.cuda.synchronize()
-    start = time.perf_counter()
+    # torch.cuda.synchronize()
+    # start = time.perf_counter()
 
-    with torch.inference_mode():
-        output_ids = model.generate(
-            **inputs,
-            max_new_tokens=48,
-            do_sample=False,
+    # with torch.inference_mode():
+    #     output_ids = model.generate(
+    #         **inputs,
+    #         max_new_tokens=48,
+    #         do_sample=False,
+    #     )
+
+    # torch.cuda.synchronize()
+    # elapsed = time.perf_counter() - start
+    profile_enabled = os.environ.get("VLM_PROFILE","0") == "1"
+    warmups = 2 if profile_enabled else 0
+    measured_runs = 6 if profile_enabled else 1
+    latencies = []
+    results = []
+    input_length = inputs["input_ids"].shape[-1]
+    torch.cuda.reset_peak_memory_stats()
+    for i in range(warmups + measured_runs):
+        torch.cuda.synchronize()
+        start = time.perf_counter()
+        with torch.inference_mode():
+            output_ids = model.generate(
+                **inputs,
+                max_new_tokens=48,
+                do_sample=False,
+            )
+        torch.cuda.synchronize()
+        elapsed_run = time.perf_counter() - start
+        new_tokens = output_ids.shape[-1] - inputs["input_ids"].shape[-1]
+        phase = "warmup" if i < warmups else "measured"
+
+        print(
+            f"[PROFILE] run={i + 1} "
+            f"phase={phase} "
+            f"latency_s={elapsed_run:.3f} "
+            f"tokens={new_tokens} "
+            f"effective_tokens_per_s="
+            f"{new_tokens / elapsed_run:.2f}",
+            flush=True,
+        )
+        raw = processor.decode(
+            output_ids[0][input_length:],
+            skip_special_tokens=True,
+        ).strip()
+    
+        print("Raw model output:", raw)
+    
+        decision = validate_response(raw)
+    
+        result = {
+            "model": MODEL_ID,
+            "image": str(image_path),
+            "raw_output": raw,
+            "decision": decision,
+            "generation_seconds": round(elapsed_run, 3),
+        }
+        results.append(result)
+
+        if i >= warmups:
+            latencies.append(elapsed_run)
+    # Preserve the existing per-inference result.
+    elapsed_run = latencies[-1]
+
+    if profile_enabled:
+        print(
+            f"[PROFILE] warm_median_s="
+            f"{statistics.median(latencies):.3f}"
+        )
+        print(
+            f"[PROFILE] warm_min_s={min(latencies):.3f} "
+            f"warm_max_s={max(latencies):.3f}"
+        )
+        print(
+            f"[PROFILE] peak_pytorch_vram_gib="
+            f"{torch.cuda.max_memory_allocated() / 1024**3:.3f}"
         )
 
-    torch.cuda.synchronize()
-    elapsed = time.perf_counter() - start
 
     # input_tokens = inputs["input_ids"].shape[-1]
     # output_tokens = output_ids.shape[-1] - input_tokens
@@ -193,24 +272,6 @@ def main():
     #     flush=True,
     # )
 
-    input_length = inputs["input_ids"].shape[-1]
-    raw = processor.decode(
-        output_ids[0][input_length:],
-        skip_special_tokens=True,
-    ).strip()
-
-    print("Raw model output:", raw)
-
-    decision = validate_response(raw)
-
-    result = {
-        "model": MODEL_ID,
-        "image": str(image_path),
-        "raw_output": raw,
-        "decision": decision,
-        "generation_seconds": round(elapsed, 3),
-    }
-
     output_dir = Path("outputs/vlm")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -218,7 +279,7 @@ def main():
         image_path.stem + "_decision.json"
     )
     output_path.write_text(
-        json.dumps(result, indent=2),
+        json.dumps(results, indent=2),
         encoding="utf-8",
     )
 
