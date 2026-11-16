@@ -16,52 +16,95 @@ MODEL_ID = os.environ.get(
     "Qwen/Qwen3.5-2B"
 )
 
+# PROMPT = """
+# You are analyzing one image from a forward-facing
+# camera mounted on the ego vehicle in CARLA.
+
+# The ego vehicle is BEHIND the camera and is NOT
+# visible in this image.
+
+# TASK:
+# Determine whether a DIFFERENT vehicle (car, truck,
+# or bus) is visibly occupying the ego vehicle's
+# driving lane ahead.
+
+# IMPORTANT RULES:
+# - Set vehicle_ahead=true ONLY if a distinct vehicle
+#   body is actually visible in the image.
+# - A vehicle seen from behind ahead of the camera
+#   is another vehicle.
+# - Look for a recognizable car, truck, or bus body.
+# - Road markings, yellow lane lines, shadows,
+#   buildings, poles, and traffic signs are NOT vehicles.
+# - Do NOT infer a vehicle merely because the image
+#   shows a driving lane.
+# - Ignore any visible parts of the ego vehicle.
+# - If no other vehicle is visible ahead, return false.
+# - If an object may be a vehicle but is unclear,
+#   return null.
+# - When true, describe the vehicle's appearance
+#   and approximate location in the image.
+
+# Return exactly one JSON object containing:
+
+# - "vehicle_ahead":
+#     true  = a clearly visible car, truck, or bus is
+#             occupying the ego vehicle's lane ahead
+#     false = no such vehicle is visible
+#     null  = the image is too ambiguous to determine
+
+# - "reason":
+#     A short description of the visual evidence. Maximum 10 words.
+#     If a vehicle is present, describe its actual
+#     appearance and location.
+#     If absent, explain what is visible instead.
+
+# Do not copy example descriptions.
+# Do not invent objects.
+# Do not output Markdown or additional text.
+# """
+
+# PROMPT = """
+# Analyze the following driving-scene frame.
+# Answer the question using visual evidence.
+# Do not invent objects, signs, or events.
+
+# REQUIRED RESPONSE FORMAT:
+# Answer: <short answer>
+# Reasoning: <brief explanation>
+
+# Question:
+# Is another vehicle visible directly ahead in the
+# ego vehicle's driving lane?
+# """
+
 PROMPT = """
-You are analyzing one image from a forward-facing
-camera mounted on the ego vehicle in CARLA.
+Analyze this image from the front camera
+of an autonomous vehicle.
 
-The ego vehicle is BEHIND the camera and is NOT
-visible in this image.
+TASK 1:
+Determine whether another car, truck, 
+or bus is visible ahead.
 
-TASK:
-Determine whether a DIFFERENT vehicle (car, truck,
-or bus) is visibly occupying the ego vehicle's
-driving lane ahead.
+TASK 2:
+Determine whether that vehicle occupies
+the ego vehicle's current driving lane.
 
-IMPORTANT RULES:
-- Set vehicle_ahead=true ONLY if a distinct vehicle
-  body is actually visible in the image.
-- A vehicle seen from behind ahead of the camera
-  is another vehicle.
-- Look for a recognizable car, truck, or bus body.
-- Road markings, yellow lane lines, shadows,
-  buildings, poles, and traffic signs are NOT vehicles.
-- Do NOT infer a vehicle merely because the image
-  shows a driving lane.
-- Ignore any visible parts of the ego vehicle.
-- If no other vehicle is visible ahead, return false.
-- If an object may be a vehicle but is unclear,
-  return null.
-- When true, describe the vehicle's appearance
-  and approximate location in the image.
+Rules:
+- vehicle_visible: true if another vehicle is visible.
+- vehicle_ahead: true if it occupies the ego lane.
+- vehicle_ahead: false if the ego lane is clear.
+- vehicle_ahead: null if lane occupancy is uncertain.
+- Use visual evidence only.
 
-Return exactly one JSON object containing:
+Return exactly one compact JSON object with:
+- "vehicle_visible": boolean
+- "vehicle_ahead": boolean or null
+- "reason": maximum 4 words
 
-- "vehicle_ahead":
-    true  = a clearly visible car, truck, or bus is
-            occupying the ego vehicle's lane ahead
-    false = no such vehicle is visible
-    null  = the image is too ambiguous to determine
-
-- "reason":
-    A short description of the visual evidence. Maximum 10 words.
-    If a vehicle is present, describe its actual
-    appearance and location.
-    If absent, explain what is visible instead.
-
-Do not copy example descriptions.
-Do not invent objects.
-Do not output Markdown or additional text.
+Output JSON on ONE line.
+No explanations outside JSON.
+No Markdown.
 """
 
 
