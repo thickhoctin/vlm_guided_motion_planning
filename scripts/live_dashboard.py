@@ -26,6 +26,17 @@ from PySide6.QtWidgets import(
     QVBoxLayout,
     QWidget,
 )
+SEMANTIC_COLORS = {
+    1: "#2563EB",    # Road
+    2: "#A855F7",    # Sidewalk
+    3: "#64748B",    # Building
+    9: "#22C55E",    # Vegetation
+    12: "#EF4444",   # Pedestrian
+    14: "#F59E0B",   # Car
+    15: "#F59E0B",   # Truck
+    16: "#F59E0B",   # Bus
+    24: "#22D3EE",   # Road markings
+}
 from PySide6.QtGui import QImage, QPixmap
 from scripts.dashboard_tf import tf_prediction_to_bev
 
@@ -125,7 +136,7 @@ class DashboardWindow(QMainWindow):
         bev_layout = QVBoxLayout(bev_container)
         # 2 dimentional plotting widget
         self.bev_plot = pg.PlotWidget()
-        self.bev_plot.setBackground("#0F172A")
+        self.bev_plot.setBackground("#080D19")
         # Configure the axes.
         self.bev_plot.setLabel("bottom", "Right", units="m")
         self.bev_plot.setLabel("left", "Forward", units="m")
@@ -138,8 +149,17 @@ class DashboardWindow(QMainWindow):
         # Initial visible area around the ego.
         self.bev_plot.setXRange(-40, 40, padding=0)
         self.bev_plot.setYRange(-60, 60, padding=0)
+        # Make brush for each category
+        self.tag_brushes = {}
+        # default brush
+        self.tag_brushes = {
+            tag: pg.mkBrush(color)
+            for tag, color in SEMANTIC_COLORS.items()
+        }
+        self.default_brushes = {0: pg.mkBrush(103,232,249,210)}
+        
         self.lidar_points = pg.ScatterPlotItem(
-            size=3,
+            size=2,
             pen=None,
             brush=pg.mkBrush(103,232,249,210),
             pxMode=True,
@@ -300,11 +320,16 @@ class DashboardWindow(QMainWindow):
             points = decode_semantic_lidar(snapshot["raw_data"])
             # Convert from LiDAR sensor coordinates to BEV axes.
             right_m, forward_m = to_bev_coordinates(points)
-
+            tags= points["sematic_tag"]
+            brushes = [
+                self.tag_brushes.get(int(tag), self.default_brushes)
+                for tag in tags
+            ]
             # Update the graphical point cloud.
             self.lidar_points.setData(
                 x=right_m,
                 y=forward_m,
+                brush=brushes,
             )
         except (TypeError, ValueError) as exc:
             self.bev_status.setText(f"Invalid LiDAR points: {exc}")
