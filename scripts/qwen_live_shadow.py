@@ -1,5 +1,7 @@
 from pathlib import Path
 import time
+import json
+import os
 
 from scripts.dashboard_stream import read_rgb_snapshot
 from scripts.vlm_decision import (
@@ -72,6 +74,18 @@ def run_qwen_live(run_dir: Path, model_id: str):
     for snapshot in follow_rgb(run_dir):
         rgb_image = snapshot_to_rgb(snapshot)
         output = infer_frame(model, processor, rgb_image)
+        payload = {
+            "frame_id": snapshot["frame_id"],
+            "capture_sim_time_s": snapshot["timestamp_s"],
+            "completed_wall_time_s": time.time(),
+            "decision": output["decision"],
+            "raw_output": output["raw_output"],
+            "tokens": output["tokens"],
+            "preprocess_seconds": output["preprocess_seconds"],
+            "generation_seconds": output["generation_seconds"],
+            "control_applied": False,
+        }
+        write_qwen_prediction(run_dir=run_dir, payload=payload)
         print(
             f"[QWEN] frame={snapshot['frame_id']} "
             f"sim_time={snapshot['timestamp_s']:.3f}s "
@@ -82,4 +96,11 @@ def run_qwen_live(run_dir: Path, model_id: str):
             flush=True,
         )
         
-        
+def write_qwen_prediction(run_dir:Path, payload:dict)-> None:
+    latest = run_dir/ "latest_qwen.json"
+    temp = run_dir / f".latest_qwen.{os.getpid()}.tmp"
+    temp.write_text(
+        json.dumps(payload, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
+    os.replace(temp, latest)

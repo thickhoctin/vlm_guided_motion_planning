@@ -112,6 +112,14 @@ class DashboardWindow(QMainWindow):
         self.tf_point_count = 0
         self.tf_max_age_s = 3.0
 
+        self.qwen_path = (
+            run_dir / "latest_qwen.json"
+            if run_dir is not None else None
+        )
+
+        self.qwen_mtime_ns = None
+        self.qwen_prediction = None
+
         self.setWindowTitle("CARLA Autonomous Driving Dashboard")
         self.resize(1200, 720)
         self.setMinimumSize(800, 400)
@@ -294,6 +302,10 @@ class DashboardWindow(QMainWindow):
         self.lidar_timer.timeout.connect(self.refresh_camera)
         self.lidar_timer.timeout.connect(self.refresh_tf)
         self.lidar_timer.start(33)
+
+        self.qwen_timer = QTimer(self)
+        self.qwen_timer.timeout.connect(self.refresh_qwen)
+        self.qwen_timer.start(250)
 
     def refresh_lidar(self)->None:
         if self.lidar_path is None:
@@ -534,6 +546,51 @@ class DashboardWindow(QMainWindow):
             self.tf_curve.setData([], [])
             self.last_tf_plot_key = None
             self.tf_label.setText(f"Invalid TF prediction: {exc}")
+    def refresh_qwen(self) -> None:
+        # TODO 1: Check self.qwen_path exists
+        if self.qwen_path is None:
+            self.q.setText("No run directory selected")
+            return
+        # TODO 2: Check file modification time
+        try:
+            modified_ns = self.qwen_path.stat().st_mtime_ns
+            # Load JSON only if the file changed
+            if modified_ns != self.qwen_mtime_ns:
+                prediction = json.loads(
+                    self.qwen_path.read_text(encoding="utf-8")
+                )
+                if not isinstance(prediction, dict):
+                    raise ValueError("Prediction must be a JSON object")
+                self.qwen_prediction = prediction
+                self.qwen_mtime_ns = modified_ns
+        except FileNotFoundError:
+            self.qwen_output.setPlainText(
+                "Waiting for Qwen prediction\n"
+            )
+            return
+        except (OSError, ValueError) as exc:
+            self.qwen_output.setPlainText(f"TF read error: {exc}")
+            return
+        prediction = self.qwen_prediction
+        try:
+            decision = prediction["decision"]
+            age_s = time.time() - prediction["capture_sim_time_s"]
+            generation_ms = float(prediction["generation_seconds"]) * 1000
+            if not math.isfinite(generation_ms):
+                raise ValueError("Non-finite inference time")
+            if not math.isfinite(age_s):
+                raise ValueError("Non-finite prediction age")
+            self.qwen_output.setPlainText(
+                f"Frame: {prediction['frame_id']}\n"
+                f"Vehicle visible: {decision['vehicle_visible']}\n"
+                f"Vehicle ahead: {decision['vehicle_ahead']}\n"
+                f"Reason: {decision['reason']}\n"
+                f"Tokens: {prediction['tokens']}\n"
+                f"Generation time: {generation_ms}ms\n"
+            )
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            self.qwen_output.setText(f"Invalid Qwen prediction: {exc}")    
+
 
 
 

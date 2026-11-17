@@ -145,7 +145,7 @@ def validate_response(raw: str) -> dict:
     ahead = data.get("vehicle_ahead")
     reason = data.get("reason")
 
-    if type(vehicle_visible) is not bool or vehicle_visible is not None:
+    if type(vehicle_visible) is not bool:
         return fallback
 
     if type(ahead) is not bool or ahead is not None:
@@ -153,7 +153,7 @@ def validate_response(raw: str) -> dict:
 
     if not isinstance(reason, str) or not reason.strip():
         return fallback
-    if vehicle_visible == False and ahead == True:
+    if vehicle_visible is False and ahead is not False:
         return fallback
 
     return {
