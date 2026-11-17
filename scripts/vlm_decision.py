@@ -148,7 +148,7 @@ def validate_response(raw: str) -> dict:
     if type(vehicle_visible) is not bool:
         return fallback
 
-    if type(ahead) is not bool or ahead is not None:
+    if type(ahead) is not bool and ahead is not None:
         return fallback
 
     if not isinstance(reason, str) or not reason.strip():

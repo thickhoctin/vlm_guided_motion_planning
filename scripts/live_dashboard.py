@@ -549,7 +549,7 @@ class DashboardWindow(QMainWindow):
     def refresh_qwen(self) -> None:
         # TODO 1: Check self.qwen_path exists
         if self.qwen_path is None:
-            self.q.setText("No run directory selected")
+            self.qwen_output.setPlainText("No run directory selected")
             return
         # TODO 2: Check file modification time
         try:
@@ -574,7 +574,7 @@ class DashboardWindow(QMainWindow):
         prediction = self.qwen_prediction
         try:
             decision = prediction["decision"]
-            age_s = time.time() - prediction["capture_sim_time_s"]
+            age_s = time.time() - prediction["completed_wall_time_s"]
             generation_ms = float(prediction["generation_seconds"]) * 1000
             if not math.isfinite(generation_ms):
                 raise ValueError("Non-finite inference time")
@@ -589,7 +589,7 @@ class DashboardWindow(QMainWindow):
                 f"Generation time: {generation_ms}ms\n"
             )
         except (KeyError, TypeError, ValueError, IndexError) as exc:
-            self.qwen_output.setText(f"Invalid Qwen prediction: {exc}")    
+            self.qwen_output.setPlainText(f"Invalid Qwen prediction: {exc}")    
 
 
 
