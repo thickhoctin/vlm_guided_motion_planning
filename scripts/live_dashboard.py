@@ -156,7 +156,7 @@ class DashboardWindow(QMainWindow):
             tag: pg.mkBrush(color)
             for tag, color in SEMANTIC_COLORS.items()
         }
-        self.default_brushes = {0: pg.mkBrush(103,232,249,210)}
+        self.default_brushes = pg.mkBrush(103,232,249,210)
         
         self.lidar_points = pg.ScatterPlotItem(
             size=2,
@@ -320,7 +320,7 @@ class DashboardWindow(QMainWindow):
             points = decode_semantic_lidar(snapshot["raw_data"])
             # Convert from LiDAR sensor coordinates to BEV axes.
             right_m, forward_m = to_bev_coordinates(points)
-            tags= points["sematic_tag"]
+            tags= points["semantic_tag"]
             brushes = [
                 self.tag_brushes.get(int(tag), self.default_brushes)
                 for tag in tags

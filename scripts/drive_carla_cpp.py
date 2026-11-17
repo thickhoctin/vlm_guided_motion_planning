@@ -499,7 +499,7 @@ def main():
                 )
                 vlm_python = os.environ.get(
                     "VLM_PYTHON",
-                    sys.excutable,
+                    sys.executable,
                 )
                 subprocess.run(
                     [

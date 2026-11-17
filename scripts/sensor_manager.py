@@ -167,7 +167,7 @@ class SemanticLidar:
         )
         blueprint.set_attribute("range", "80")
         blueprint.set_attribute("channels", "32")
-        blueprint.set_attribute("points_per_second", "56000")
+        blueprint.set_attribute("points_per_second", "120000")
         blueprint.set_attribute("rotation_frequency", "20")
         blueprint.set_attribute("sensor_tick", "0.0")
         mount = carla.Transform(
