@@ -112,6 +112,7 @@ No Markdown.
 
 def validate_response(raw: str) -> dict:
     fallback = {
+        "vehicle_visible": None,
         "vehicle_ahead": None,
         "maneuver": "STOP",
         "valid": False,
@@ -140,26 +141,113 @@ def validate_response(raw: str) -> dict:
 
     if not isinstance(data, dict):
         return fallback
-
+    vehicle_visible = data.get("vehicle_visible")
     ahead = data.get("vehicle_ahead")
     reason = data.get("reason")
 
-    if type(ahead) is not bool:
+    if type(vehicle_visible) is not bool or vehicle_visible is not None:
+        return fallback
+
+    if type(ahead) is not bool or ahead is not None:
         return fallback
 
     if not isinstance(reason, str) or not reason.strip():
         return fallback
+    if vehicle_visible == False and ahead == True:
+        return fallback
 
     return {
+        "vehicle_visible": vehicle_visible,
         "vehicle_ahead": ahead,
         "maneuver": "STOP" if ahead else "KEEP_LANE",
         "valid": True,
         "reason": reason.strip()
     }
 
+def load_qwen(model_id: str):
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA unavailable")
+    print("Loading model:", model_id)
+    torch.cuda.synchronize()
+    load_start = time.perf_counter()
+    model, processor = FastVisionModel.from_pretrained(
+        model_name=str(model_id),
+        load_in_4bit=False,
+        dtype=torch.bfloat16,
+        device_map="auto"
+    )
+    FastVisionModel.for_inference(model)
+    model.eval()
 
+    torch.cuda.synchronize()
+    load_seconds = time.perf_counter() - load_start
+    print(f"[PROFILE] model_load_s={load_seconds:.3f}")
+    print("[PROFILE] device_map=", getattr(model, "hf_device_map","not_exposed"))
+    if not getattr(model, "peft_config", None):
+            raise RuntimeError("LoRA adapter was not loaded")
+    return model, processor
 
+def infer_frame(model, processor, rgb_image):
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "image": rgb_image},
+                {"type": "text", "text": PROMPT},
+            ],
+        }
+    ]
+    torch.cuda.synchronize()
+    preprocess_start = time.perf_counter()
+    inputs = processor.apply_chat_template(
+        messages,
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=True,
+        return_tensors="pt",
+    ).to(model.device)
+    torch.cuda.synchronize()
+    preprocess_seconds = time.perf_counter() - preprocess_start
+    print(f"[PROFILE] preprocess_s={preprocess_seconds}")
+    print("Processor keys:", list(inputs.keys()))
+    input_length = inputs["input_ids"].shape[-1]
+    torch.cuda.synchronize()
+    start_infer = time.perf_counter()
+    with torch.inference_mode():
+        output_ids = model.generate(
+            **inputs,
+            max_new_tokens=48,
+            do_sample=False,
+        )
+    torch.cuda.synchronize()
+    elapsed_run = time.perf_counter() - start_infer
+    new_tokens = output_ids.shape[-1] - inputs["input_ids"].shape[-1]
+    print(
+        f"[PROFILE] "
+        f"latency_s={elapsed_run:.3f} "
+        f"tokens={new_tokens} "
+        f"effective_tokens_per_s="
+        f"{new_tokens / elapsed_run:.2f}",
+        flush=True,
+    )
+    raw = processor.decode(
+        output_ids[0][input_length:],
+        skip_special_tokens=True,
+    ).strip()
 
+    print("Raw model output:", raw)
+
+    decision = validate_response(raw)
+
+    return {
+        "raw_output": raw,
+        "decision": decision,
+        "tokens": new_tokens,
+        "preprocess_seconds": preprocess_seconds,
+        "generation_seconds": round(elapsed_run, 3),
+    }
+
+    
 def main():
     image_path = Path(sys.argv[1]).resolve()
 
@@ -190,7 +278,7 @@ def main():
     # processor = AutoProcessor.from_pretrained(MODEL_ID)
     model, processor = FastVisionModel.from_pretrained(
         MODEL_ID,
-        dtype=torch.float16,
+        dtype=torch.bfloat16,
         device_map="auto",
     )
     FastVisionModel.for_inference(model)

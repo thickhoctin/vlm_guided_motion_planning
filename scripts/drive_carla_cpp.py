@@ -810,6 +810,17 @@ def main():
                 stream_dir / "latest_rgb.bin"
             )
             print(f"[RGB STREAM] {rgb_publisher.path}")
+        if os.environ.get("QWEN_SHADOW", "0") == "1":
+            if not DASHBOARD:
+                raise RuntimeError("QWEN_SHADOW requires DASHBOARD=1")
+            ready_path = stream_dir / "qwen_ready"
+            deadline = time.monotonic() + 90.0
+            print("[QWEN] Waiting for worker readiness", flush=True)
+            while not ready_path.is_file():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Qwen worker startup timed out")
+                time.sleep(0.1)
+            print("[QWEN] Worker ready", flush=True)
 
         # Allow model init
         for remaining in range(12, 0, -1):
