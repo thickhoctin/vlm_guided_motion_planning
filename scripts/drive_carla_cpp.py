@@ -12,6 +12,7 @@ from scripts.route_planning import (
     route_length_m, 
     build_reference,
     find_turn_demo_route,
+    find_urban_route,
 )
 from scripts.cpp_bridge import (
     Observation,
@@ -69,7 +70,9 @@ from scripts.dashboard_stream import (
 )
 
 
-
+CARLA_MAP = os.environ.get("CARLA_MAP", "Town01_Opt")
+URBAN_ROUTE = os.environ.get("URBAN_ROUTE", "0") == "1"
+URBAN_SEED = int(os.environ.get("URBAN_SEED", "42"))
 # Const
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
@@ -247,7 +250,7 @@ def main():
     client = connect_or_launch_carla()
     # world = client.get_world()
     world = client.load_world(
-        "Town01_Opt",
+        CARLA_MAP,
         reset_settings=True,
         map_layers=carla.MapLayer.NONE
         # (
@@ -305,6 +308,32 @@ def main():
 
         reference = None
         turn_trace  = None
+        if URBAN_ROUTE:
+            if TURN_DEMO or demo_enabled:
+                raise ValueError(
+                "URBAN_ROUTE cannot be combined with "
+                "TURN_DEMO or the old VLM demo"
+            )
+            if CONTROLLER_BACKEND != "cpp":
+                raise ValueError(
+                    "Urban route currently requires the C++ controller"
+                )
+            spawn, proposed_route, urban_trace = find_urban_route(
+                map_obj,
+                TARGET_SPEED_MPS,
+                target_m=EXTENDED_ROUTE_M,
+                seed=URBAN_SEED,
+            )
+            vehicle = world.try_spawn_actor(
+                blueprint,
+                spawn
+            )
+            if vehicle is None:
+                raise RuntimeError(
+                    "Selected urban-route spawn is occupied"
+                )
+
+            reference = proposed_route
         if TURN_DEMO:
             spawn, proposed_route, turn_trace = find_turn_demo_route(
                 map_obj,
@@ -1039,7 +1068,7 @@ def main():
             
             # Turning diagnostics: report route heading and
             # compare commanded steering with physical steering.
-            if TURN_DEMO and 550 <= step <= 1600 and step % 20 == 0:
+            if TURN_DEMO or URBAN_ROUTE and 550 <= step <= 1600 and step % 20 == 0:
                 j = min(route_progress_idx, len(reference) - 2)
 
                 dx = reference[j + 1][0] - reference[j][0]
