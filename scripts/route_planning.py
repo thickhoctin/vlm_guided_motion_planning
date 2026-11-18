@@ -11,6 +11,50 @@ def route_length_m(reference):
         for a, b in zip(reference, reference[1:])
     )
 
+def cross_track_distance_m(reference, x_m, y_m):
+    """Shortest 2D distance from a point to a route polyline."""
+    if len(reference) < 2:
+        raise ValueError("Route requires at least two points")
+
+    if not math.isfinite(x_m) or not math.isfinite(y_m):
+        raise ValueError("Invalid ego coordinates")
+
+    best = math.inf
+
+    for a, b in zip(reference, reference[1:]):
+        ax, ay = a[0], a[1]
+        bx, by = b[0], b[1]
+
+        dx = bx - ax
+        dy = by - ay
+
+        length_squared = dx * dx + dy * dy
+
+        if length_squared <= 1e-12:
+            continue
+
+        t = (
+            (x_m - ax) * dx
+            + (y_m - ay) * dy
+        ) / length_squared
+
+        t = max(0.0, min(1.0, t))
+
+        closest_x = ax + t * dx
+        closest_y = ay + t * dy
+
+        distance = math.hypot(
+            x_m - closest_x,
+            y_m - closest_y,
+        )
+
+        best = min(best, distance)
+
+    if not math.isfinite(best):
+        raise ValueError("Invalid route geometry")
+
+    return best
+
 def build_reference(
         start,
         speed_mps,

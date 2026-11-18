@@ -1,5 +1,5 @@
 
-import ctypes as ct
+# import ctypes as ct
 import math
 import os
 from pathlib import Path
@@ -9,20 +9,11 @@ import json
 import sys
 import carla
 from scripts.route_planning import (
-    route_length_m, 
+    route_length_m,
+    cross_track_distance_m, 
     build_reference,
     find_turn_demo_route,
     find_urban_route,
-)
-from scripts.cpp_bridge import (
-    Observation,
-    Waypoint,
-    Obstacle,
-    Config,
-    Command,
-    StopRisk,
-    load_cpp_bridge,
-    run_cpp_control_step,
 )
 from scripts.carla_runtime import (
     connect_or_launch_carla,
@@ -39,17 +30,17 @@ from scripts.transfuser_observation import (
     tf_predicted_world_xy,
 )
 
-from scripts.drive_metrics import (
-    DriveReport,
-    SteeringStats,
-    LongitudinalStats,
-    RouteStats,
-    ShadowDecisionStats,
-    format_drive_report,
-    longitudinal_body_gap_m,
-    SteeringMetricsAccumulator,
-    LongitudinalMetricsAccumulator,
-)
+# from scripts.drive_metrics import (
+#     DriveReport,
+#     SteeringStats,
+#     LongitudinalStats,
+#     RouteStats,
+#     ShadowDecisionStats,
+#     format_drive_report,
+#     longitudinal_body_gap_m,
+#     SteeringMetricsAccumulator,
+#     LongitudinalMetricsAccumulator,
+# )
 from scripts.vehicle_setup import read_vehicle_geometry
 from scripts.dashboard_stream import (
     LatestLidarPublisher,
@@ -62,7 +53,6 @@ URBAN_ROUTE = os.environ.get("URBAN_ROUTE", "0") == "1"
 URBAN_SEED = int(os.environ.get("URBAN_SEED", "42"))
 # Const
 ROOT = Path(__file__).resolve().parents[1]
-LIBRARY = ROOT / "build" / "libvlm_carla_bridge.so"
 
 DT = 0.05
 SIMULATION_STEPS = int(
@@ -71,24 +61,10 @@ SIMULATION_STEPS = int(
 EXTENDED_ROUTE_M = float(
     os.environ.get("EXTENDED_ROUTE_M", "0")
 )
-STOP_BUFFER_M = 5.0
-APPROACH_DECEL_MPS2 = 0.7
-# STOPPED_SPEED_MPS = 0.15
 STOP_STABLE_SPEED_MPS = 0.05
 
 PLAYBACK_SPEED = 1.0
 STOP_DISPLAY_SECONDS = 8.0
-STOP_RESPONE_TIME_S = 0.6
-STOP_ERROR_TOLERANCE_M = 0.5
-# PLANNER_MODE = 2 # 0: baseline 1:shadow 2:planner steering
-# Choose planner mode from cli
-PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
-# ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
-OBSTACLE_SHADOW = (
-    os.environ.get("OBSTACLE_SHADOW", "0") == "1"
-)
-
-STEERING_RATE_RADPS = 0.4
 LOG_VERBOSE = (
     os.environ.get("CARLA_LOG_LEVEL", "compact")
     == "verbose"
@@ -139,12 +115,6 @@ def main():
         if CARLA_SCENE not in {"clear", "blocked"}:
             raise ValueError("Invalid demo scene")
 
-        if PLANNER_MODE != 0 or OBSTACLE_SHADOW:
-            raise ValueError(
-                "Demo requires PLANNER_MODE=0, "
-                "OBSTACLE_SHADOW=0"
-            )
-
         if not VLM_ONESHOT:
             record = json.loads(
                 Path(VLM_DECISION_PATH).read_text()
@@ -165,14 +135,6 @@ def main():
                 f"[VLM REPLAY] scene={CARLA_SCENE} "
                 f"maneuver={vlm_maneuver}"
             )
-
-
-    if not LIBRARY.exists():
-        raise FileNotFoundError(
-            f"Build the C++ bridge first: {LIBRARY}"
-        )
-    
-    library = load_cpp_bridge(LIBRARY)    
 
     client = connect_or_launch_carla()
     # world = client.get_world()
@@ -495,57 +457,14 @@ def main():
                 f"[DEMO] source={decision_source} "
                 f"route_waypoints={len(reference)}"
             )
-
-        RouteArray = Waypoint * len(reference)
-        route = RouteArray(
-            *[Waypoint(*item) for item in reference]
-        )
-        
-        virtual_obstacles = None
-
-        if OBSTACLE_SHADOW:
-            # Existing route generation ensures at least
-            # 12 waypoints, so index 6 is available.
-            obstacle_x = reference[6][0]
-            obstacle_y = reference[6][1]
-
-            virtual_obstacles = (Obstacle * 1)(
-                Obstacle(obstacle_x, obstacle_y, 0.6)
-            )
-
-            print(
-                f"[VIRTUAL OBSTACLE] "
-                f"x={obstacle_x:.2f} "
-                f"y={obstacle_y:.2f} "
-                f"radius=0.60"
-            )
         
         geometry = read_vehicle_geometry(
             vehicle,
             use_rear_axle=USE_REAR_AXLE,
         )
 
-        wheelbase_m = geometry.wheelbase_m
-        max_steering_limit = geometry.max_steering_limit_rad
         rear_axle_offset_m = geometry.rear_axle_offset_m
         tracking_offset_m = geometry.tracking_offset_m
-
-        config = Config(
-            tracking_offset_m,   # Temporary actor-origin reference
-            wheelbase_m,   # Approximate wheelbase
-            max_steering_limit,   # Steering limit
-            3.0,   # Acceleration limit
-            6.0,   # Braking limit
-            30.0,  # Speed limit
-            STEERING_RATE_RADPS,   # Disable steering-rate limit initially
-            4.0,   # Lookahead distance
-            1.0,   # Speed gain
-            DT,
-            STOP_BUFFER_M,
-            APPROACH_DECEL_MPS2,
-            PLANNER_MODE, # Enable shadow planner
-            STOP_RESPONE_TIME_S
-        )
 
         # CARLA PID is the only normal driving controller.
         from scripts.carla_pid_backend import CarlaPidBackend
@@ -573,20 +492,7 @@ def main():
 
         print("Vehicle:", vehicle.id)
         print("Route waypoints:", len(reference))
-        print("C++ bridge:", LIBRARY)
         print("[VIEW] Switch to the CARLA window.")
-        # Timer before start
-        # for remaining in range(5, 0, -1):
-        #     print(f"[VIEW] Driving starts in {remaining}...", flush=True)
-        #     time.sleep(1.0)
-
-        # drive_start_wall = time.perf_counter()
-
-        # Tracking evaluation
-        steering_metrics = SteeringMetricsAccumulator()
-        # Longitudinal dianostics
-        longitudinal_metrics = LongitudinalMetricsAccumulator()
-
         # Route completion monitoring only.
         # CARLA PID remains responsible for braking.
         stop_success = False
@@ -609,23 +515,6 @@ def main():
         }
 
         previous_obstacle_decision = None
-
-        stop_risk_names = {
-            0: "NOT_EVALUATED",
-            1: "NO_OBSTACLE_AHEAD",
-            2: "CONTINUE",
-            3: "BRAKE_REQUIRED",
-            4: "INSUFFICIENT_DISTANCE",
-            5: "ASSESSMENT_ERROR",
-        }
-
-        stop_risk_counts = {
-            code: 0 for code in stop_risk_names
-        }
-
-        previous_stop_risk_status = None
-        first_brake_required_step = None
-        first_planner_stop_step = None
 
         distance_traveled_m = 0.0
         route_progress_idx = 0
@@ -748,56 +637,39 @@ def main():
             transform = vehicle.get_transform()
             velocity = vehicle.get_velocity()
             
-            # Maintain monotonic progress through a turning route.
-            if TURN_DEMO or URBAN_ROUTE:
-                forward = transform.get_forward_vector()
+            # Track ego progress along the existing reference.
+            # This no longer constructs C++ waypoint arrays.
+            forward = transform.get_forward_vector()
 
-                tracking_x = (
-                    transform.location.x
-                    - tracking_offset_m * forward.x
+            tracking_x = (
+                transform.location.x
+                - tracking_offset_m * forward.x
+            )
+            tracking_y = (
+                transform.location.y
+                - tracking_offset_m * forward.y
+            )
+
+            last_candidate = min(
+                len(reference),
+                route_progress_idx + 5,
+            )
+
+            route_progress_idx = min(
+                range(route_progress_idx, last_candidate),
+                key=lambda i: (
+                    (reference[i][0] - tracking_x) ** 2
+                    + (reference[i][1] - tracking_y) ** 2
+                ),
+            )
+
+            if step % 100 == 0:
+                print(
+                    f"[ROUTE PROGRESS] "
+                    f"step={step} "
+                    f"index={route_progress_idx}",
+                    flush=True,
                 )
-
-                tracking_y = (
-                    transform.location.y
-                    - tracking_offset_m * forward.y
-                )
-                last_candidate = min(
-                    len(reference),
-                    route_progress_idx + 5,
-                )
-
-                nearest_idx = min(
-                    range(route_progress_idx, last_candidate),
-                    key=lambda i: (
-                        (reference[i][0] - tracking_x) ** 2
-                        + (reference[i][1] - tracking_y) ** 2
-                    ),
-                )
-
-                route_progress_idx = nearest_idx
-
-                # Keep one previous waypoint and all future waypoints.
-                window_start = min(
-                    max(0, route_progress_idx - 1),
-                    len(reference) - 2,
-                )
-
-                active_reference = reference[window_start:]
-
-                ActiveRouteArray = Waypoint * len(active_reference)
-                active_route = ActiveRouteArray(
-                    *(Waypoint(*point) for point in active_reference)
-                )
-
-                if step % 100 == 0:
-                    print(
-                        f"[ROUTE PROGRESS] step={step} "
-                        f"index={route_progress_idx} "
-                        f"window_start={window_start}"
-                    )
-            else:
-                active_reference = reference
-                active_route = route
 
             # CARLA returns physical wheel angles in degrees.
             # This average is an initial approximation.
@@ -837,240 +709,40 @@ def main():
                     f"gear={actual_control.gear}",
                     flush=True
                 )
+            # Independent route-deviation monitor.
+            window_start = max(0, route_progress_idx - 5)
+            window_end = min(len(reference), route_progress_idx + 30)
 
-            observation = Observation(
-                transform.location.x,
-                transform.location.y,
-                transform.rotation.yaw,
-                velocity.x,
-                velocity.y,
-                steering_right
-            )
-            # Ask the C++ controller what to do
-            command = Command()
-
-            
-            obstacle_decision_code = ct.c_int(0)
-            stop_risk = StopRisk()
-
-            status, command, obstacle_decision_code, stop_risk = (
-                run_cpp_control_step(
-                    library,
-                    observation,
-                    active_route,
-                    config,
-                    obstacle_shadow=OBSTACLE_SHADOW,
-                    obstacles=virtual_obstacles,
-                )
+            cte = cross_track_distance_m(
+                reference[window_start:window_end],
+                tracking_x,
+                tracking_y,
             )
 
-            if status != 0:
+            if step % 100 == 0:
                 print(
-                    f"Controller stopped at step {step}, "
-                    f"status={status}"
+                    f"[PID TRACKING] "
+                    f"step={step} "
+                    f"cte={cte:.3f}m",
+                    flush=True,
                 )
-                break
-            
-            # Turning diagnostics: report route heading and
-            # compare commanded steering with physical steering.
-            if (TURN_DEMO or URBAN_ROUTE) and 550 <= step <= 1600 and step % 20 == 0:
-                j = min(route_progress_idx, len(reference) - 2)
 
-                dx = reference[j + 1][0] - reference[j][0]
-                dy = reference[j + 1][1] - reference[j][1]
-
-                road_yaw = math.degrees(math.atan2(dy, dx))
-
-                yaw_error = (
-                    (road_yaw - transform.rotation.yaw + 180.0)
-                    % 360.0
-                ) - 180.0
-
+            if cte > MAX_CTE_M:
                 print(
-                    f"[TURN TRACK] step={step} "
-                    f"idx={j} "
-                    f"cte={command.cross_track_error_m:+.3f}m "
-                    f"yaw_error={yaw_error:+.1f}deg "
-                    f"steer_cmd={command.steer_rad_right:+.3f}rad "
-                    f"steer_actual={steering_right:+.3f}rad"
-                )
-            
-            # Emergency guard for experimental long routes.
-            cte = command.cross_track_error_m
-
-            if (
-                not math.isfinite(cte)
-                or abs(cte) > MAX_CTE_M
-            ):
-                print(
-                    f"[OFF_ROUTE_ABORT] step={step} "
+                    f"[OFF_ROUTE_ABORT] "
+                    f"step={step} "
                     f"cte={cte:.3f}m "
-                    f"limit={MAX_CTE_M:.3f}m "
-                    f"x={transform.location.x:.2f} "
-                    f"y={transform.location.y:.2f}"
+                    f"limit={MAX_CTE_M:.3f}m",
+                    flush=True,
                 )
 
-                vehicle.apply_control(
-                    carla.VehicleControl(
-                        throttle=0.0,
-                        brake=1.0,
-                    )
+                emergency_control = pid_backend.run_step(
+                    0.0,
+                    emergency_stop=True,
                 )
-
+                vehicle.apply_control(emergency_control)
                 world.tick()
                 break
-
-            if OBSTACLE_SHADOW:
-                decision = obstacle_decision_code.value
-                obstacle_decision_counts[decision] += 1
-
-                if decision != previous_obstacle_decision:
-                    virtual_obstacle = virtual_obstacles[0]
-
-                    distance_to_obstacle = math.hypot(
-                        transform.location.x - virtual_obstacle.x_m,
-                        transform.location.y - virtual_obstacle.y_m
-                    )
-
-                    selected = (
-                        command.planner_selected_index
-                        if command.planner_shadow_status == 1
-                        else "N/A"
-                    )
-
-                    print(
-                        f"[OBSTACLE DECISION] "
-                        f"step={step:03d} "
-                        f"decision={obstacle_decision_names[decision]} "
-                        f"planner_status={command.planner_shadow_status} "
-                        f"distance={distance_to_obstacle:.2f}m "
-                        f"selected={selected}"
-                    )
-
-                previous_obstacle_decision = decision                
-                risk_status = stop_risk.status
-
-                if risk_status not in stop_risk_names:
-                    raise RuntimeError(
-                        f"Unknown stopping-risk status: {risk_status}"
-                    )
-
-                stop_risk_counts[risk_status] += 1
-
-                if (
-                    risk_status in (3, 4)
-                    and first_brake_required_step is None
-                ):
-                    first_brake_required_step = step
-
-                if (
-                    decision == 3
-                    and first_planner_stop_step is None
-                ):
-                    first_planner_stop_step = step
-
-                if risk_status != previous_stop_risk_status:
-                    clearance = (
-                        f"{stop_risk.clearance_m:.2f}m"
-                        if stop_risk.has_clearance
-                        else "N/A"
-                    )
-
-                    print(
-                        f"[STOP RISK] step={step:03d} "
-                        f"status={stop_risk_names[risk_status]} "
-                        f"clearance={clearance} "
-                        f"required={stop_risk.required_stop_distance_m:.2f}m "
-                        f"immediate={stop_risk.immediate_stop_distance_m:.2f}m "
-                        f"planner_decision={obstacle_decision_names[decision]}"
-                    )
-
-                previous_stop_risk_status = risk_status
-
-            longitudinal_status = (
-                command.planner_longitudinal_status
-            )
-
-            status_changed = (
-                longitudinal_metrics.record_longitudinal_status(longitudinal_status)
-            )
-
-            if (
-                (step % 10 == 0 and LOG_VERBOSE) or status_changed
-            ):
-                print(
-                    f"[LONG DIAG] step={step:03d} "
-                    f"status={longitudinal_status} "
-                    f"actual_speed={forward_speed:.3f} "
-                    f"target_speed={command.speed_mps:.3f} "
-                    f"planner_accel="
-                    f"{command.planner_acceleration_mps2:+.3f} "
-                    f"baseline_accel="
-                    f"{command.acceleration_mps2:+.3f}"
-                )
-
-
-            feedback_error = steering_metrics.record_steering(
-                command_steer_rad=command.steer_rad_right,
-                wheel_steer_rad=steering_right,
-                planner_applied=(command.planner_control_applied == 1),
-            )
-            if step % 10 ==0 and LOG_VERBOSE:
-                print(
-                    f"[STEERING] step={step:03d} "
-                    f"command={command.steer_rad_right:+.4f} "
-                    f"feedback={steering_right:+.4f} "
-                    f"error={feedback_error:.4f}rad"
-                )
-            
-            if step % 10 ==0 and LOG_VERBOSE:
-                source = (
-                    "PLANNER"
-                    if command.planner_control_applied == 1
-                    else "PURE_PURSUIT"
-                )
-
-                print(
-                    f"[ARBITER] step={step:03d} "
-                    f"source={source} "
-                    f"applied_steer="
-                    f"{command.steer_rad_right:+.4f} "
-                    f"planner_steer="
-                    f"{command.planner_steer_rad_right:+.4f}"
-                )
-
-            # P2.3D.1 - Log shadow-planner decisions.
-            # This does not change the vehicle control.
-
-            if step % 10 ==0 and LOG_VERBOSE:
-                if command.planner_shadow_status == 1:
-                    print(
-                        f"[PLANNER] step={step:03d} "
-                        f"candidate={command.planner_selected_index} "
-                        f"steer={command.planner_steer_rad_right:+.3f} "
-                        f"accel={command.planner_acceleration_mps2:+.3f} "
-                        f"| controller_steer="
-                        f"{command.steer_rad_right:+.3f}"
-                    )
-                    print(
-                        f"[STOP PROFILE] step={step:03d} "
-                        f"actual={forward_speed:.2f}m/s "
-                        f"target={command.speed_mps:.2f}m/s "
-                        f"remaining={command.remaining_distance_m:.2f}m"
-                    )
-
-                elif command.planner_shadow_status == 2:
-                    print(
-                        f"[PLANNER] step={step:03d} "
-                        "No feasible normal trajectory"
-                    )
-
-                elif command.planner_shadow_status == 3:
-                    print(
-                        f"[PLANNER] step={step:03d} "
-                        "Shadow planning failed"
-                    )
-
             # CARLA PID: normal driving actuator
             control = pid_backend.run_step(TARGET_SPEED_MPS)
 
@@ -1302,15 +974,6 @@ def main():
                     0.5 * (fl_after + fr_after)
                 )
 
-                print(
-                    f"[STEER RESPONSE] step={step} "
-                    f"requested={command.steer_rad_right:+.4f} "
-                    f"before={steering_right:+.4f} "
-                    f"after={actual_after:+.4f} "
-                    f"error_after="
-                    f"{command.steer_rad_right - actual_after:+.4f}"
-                )
-
             distance_traveled_m += math.hypot(
                 new_location.x - transform.location.x,
                 new_location.y - transform.location.y,
@@ -1351,17 +1014,6 @@ def main():
             actual_control_after = vehicle.get_control()
             simulation_dt = world.get_snapshot().timestamp.delta_seconds
             
-            # After computing measured_accel and actual_control_after
-            severe_accel, unexpected_throttle = (
-                longitudinal_metrics.record_acceleration(
-                    measured_accel_mps2=measured_accel,
-                    requested_speed_mps=TARGET_SPEED_MPS,
-                    actual_forward_speed_mps=speed_after_forward,
-                    throttle=actual_control_after.throttle,
-                    stable_speed_mps=STOP_STABLE_SPEED_MPS,
-                )
-            )
-            
             if step % 10 ==0 and LOG_VERBOSE:
                 location = vehicle.get_location()
                 velocity_now = vehicle.get_velocity()
@@ -1374,7 +1026,6 @@ def main():
                 print(
                     f"step={step:03d} "
                     f"speed={speed:.2f} m/s "
-                    f"steer_cmd={command.steer_rad_right:.3f} "
                     f"x={location.x:.2f} "
                     f"y={location.y:.2f}"
                 )
@@ -1383,7 +1034,6 @@ def main():
                     f"[LONG RESPONSE] step={step:03d} "
                     f"accel_measured={measured_accel:+.3f} "
                     f"accel_commanded="
-                    f"{command.acceleration_mps2:+.3f}"
                 )
 
                 forward = vehicle.get_transform().get_forward_vector()
@@ -1449,50 +1099,16 @@ def main():
             final_location.x - initial_location.x,
             final_location.y - initial_location.y,
         )
-
-        obstacle_gap_m = (
-            longitudinal_body_gap_m(vehicle, obstacle)
-            if obstacle is not None
-            else None
+        print(
+            "[ROUTE METRICS] "
+            f"distance_traveled={distance_traveled_m:.2f}m "
+            f"planned_length={route_length_m(reference):.2f}m "
+            f"net_displacement={displacement_m:.2f}m "
+            f"collision_events={collision_count} "
+            f"lane_invasion_events={lane_invasion_count} "
+            f"reached_goal={stop_success}",
+            flush=True,
         )
-
-        shadow_stats = None
-        if OBSTACLE_SHADOW:
-            shadow_stats = ShadowDecisionStats(
-                obstacle_decision_names=obstacle_decision_names,
-                obstacle_decision_counts=obstacle_decision_counts,
-                stop_risk_names=stop_risk_names,
-                stop_risk_counts=stop_risk_counts,
-                first_brake_required_step=first_brake_required_step,
-                first_planner_stop_step=first_planner_stop_step,
-                dt_s=DT,
-            )
-
-        report = DriveReport(
-            steering=steering_metrics.snapshot(
-                steering_rate_radps=STEERING_RATE_RADPS,
-                dt_s=DT,
-            ),
-            longitudinal=longitudinal_metrics.snapshot(
-                stop_success=stop_success,
-                stop_stable=stop_stable,
-                max_stop_streak=max_stop_streak,
-            ),
-            route=RouteStats(
-                distance_traveled_m=distance_traveled_m,
-                planned_length_m=route_length_m(reference),
-                collision_count=collision_count,
-                lane_invasion_count=lane_invasion_count,
-                displacement_m=displacement_m,
-                obstacle_gap_m=obstacle_gap_m,
-            ),
-            shadow=shadow_stats,
-            terminal_brake=None,
-        )
-
-        for line in format_drive_report(report):
-            print(line)
-
         if stop_success:
             print(
                 f"[VIEW] Tesla stopped. "
