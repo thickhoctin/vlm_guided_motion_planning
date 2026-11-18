@@ -47,10 +47,7 @@ from scripts.transfuser_observation import (
     TransfuserShadowRecorder,
     tf_predicted_world_xy,
 )
-from scripts.control_actuator import (
-    ActuationSettings,
-    apply_drive_command,
-)
+
 from scripts.drive_metrics import (
     DriveReport,
     SteeringStats,
@@ -98,7 +95,7 @@ STOP_ERROR_TOLERANCE_M = 0.5
 # PLANNER_MODE = 2 # 0: baseline 1:shadow 2:planner steering
 # Choose planner mode from cli
 PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
-ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
+# ACKERMANN_ACCEL_POLICY = os.environ.get("ACKERMANN_ACCEL_POLICY", "baseline")
 OBSTACLE_SHADOW = (
     os.environ.get("OBSTACLE_SHADOW", "0") == "1"
 )
@@ -112,7 +109,7 @@ TERMINAL_BRAKE_FRACTION = float(
 
 MAX_TERMINAL_BRAKE_TICKS = 80
 
-FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
+# FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
 
 STEERING_RATE_RADPS = 0.4
 LONGITUDINAL_FSM_SHADOW = (
@@ -142,10 +139,7 @@ DEMO_STOP_ENDPOINT_INDEX = 23 # 46m ahead
 MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
 TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
 
-# Keep the existing C++ backend as the default.
-CONTROLLER_BACKEND = os.environ.get("CONTROLLER_BACKEND", "cpp").lower()
-if CONTROLLER_BACKEND not in {"cpp", "carla_pid"}:
-    raise ValueError("CONTROLLER_BACKEND must be cpp or carla_pid")
+
 
 TARGET_SPEED_MPS = float(
     os.environ.get("TARGET_SPEED_MPS", "2.5")
@@ -153,9 +147,7 @@ TARGET_SPEED_MPS = float(
 USE_REAR_AXLE = os.environ.get(
     "USE_REAR_AXLE", "0"
 ) == "1"
-CARLA_FAST_STEER = (
-    os.environ.get("CARLA_FAST_STEER", "0") == "1"
-)
+
 DASHBOARD = (
     os.environ.get("DASHBOARD", "0") == "1"
 )
@@ -165,13 +157,7 @@ STOP_THRESHOLDS = StopThresholds(
     stable_speed_mps=STOP_STABLE_SPEED_MPS,
     error_tolerance_m=STOP_ERROR_TOLERANCE_M,
 )
-ACTUATION_SETTINGS = ActuationSettings(
-    accel_policy=ACKERMANN_ACCEL_POLICY,
-    stable_speed_mps=STOP_STABLE_SPEED_MPS,
-    fixed_stop_accel_mps2=FIXED_STOP_ACCEL_LIMIT_MPS2,
-    terminal_brake_fraction=TERMINAL_BRAKE_FRACTION,
-    fast_steer=bool(TURN_DEMO) and CARLA_FAST_STEER,
-)
+
 
 
 def main():
@@ -229,12 +215,7 @@ def main():
             "Terminal brake fraction must be in (0, 0.5]"
         )
 
-    if ACKERMANN_ACCEL_POLICY not in {
-        "baseline", "fixed_stop"
-    }:
-        raise ValueError(
-            "Unknown Ackermann acceleration policy"
-        )
+
 
     if not LIBRARY.exists():
         raise FileNotFoundError(
@@ -314,10 +295,7 @@ def main():
                 "URBAN_ROUTE cannot be combined with "
                 "TURN_DEMO or the old VLM demo"
             )
-            if CONTROLLER_BACKEND != "cpp":
-                raise ValueError(
-                    "Urban route currently requires the C++ controller"
-                )
+
             spawn, proposed_route, turn_trace = find_urban_route(
                 map_obj,
                 TARGET_SPEED_MPS,
@@ -450,10 +428,6 @@ def main():
             f"{pid.accel_kd})"
         )
 
-        print(
-            f"[EXPERIMENT] planner_mode={PLANNER_MODE} "
-            f"accel_policy={ACKERMANN_ACCEL_POLICY}"
-        )
         # Init camera
         if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD or DASHBOARD:
             front_camera = FrontCamera(
@@ -627,23 +601,26 @@ def main():
             STOP_RESPONE_TIME_S
         )
 
-        # Initialize PID after the first CARLA world.tick(), reusing
-        # exactly the same turn_trace as the C++ route benchmark.
-        pid_backend = None
-        if CONTROLLER_BACKEND == "carla_pid":
-            if not TURN_DEMO or turn_trace is None:
-                raise RuntimeError(
-                    "CARLA PID integration currently requires "
-                    "TURN_DEMO=LEFT or TURN_DEMO=RIGHT"
-                )
-            from carla_pid_backend import CarlaPidBackend
-            pid_backend = CarlaPidBackend(
-                vehicle, map_obj, turn_trace, DT, TARGET_SPEED_MPS
+        # CARLA PID is the only normal driving controller.
+        from scripts.carla_pid_backend import CarlaPidBackend
+
+        if turn_trace is None:
+            raise RuntimeError(
+                "CARLA PID requires a GlobalRoutePlanner trace"
             )
+
+        pid_backend = CarlaPidBackend(
+            vehicle=vehicle,
+            map_obj=map_obj,
+            route_trace=turn_trace,
+            dt_s=DT,
+            cruise_speed_mps=TARGET_SPEED_MPS,
+        )
+
         print(
-            f"[CONTROL BACKEND] {CONTROLLER_BACKEND} "
-            f"cruise={TARGET_SPEED_MPS:.2f}m/s "
-            f"tracking_offset={tracking_offset_m:.3f}m"
+            f"[CONTROL BACKEND] carla_pid "
+            f"cruise={TARGET_SPEED_MPS:.2f}m/s",
+            flush=True,
         )
 
         initial_location = vehicle.get_location()
@@ -1433,57 +1410,21 @@ def main():
                         "Shadow planning failed"
                     )
 
-            # Record the C++ tracking metrics
-            steering_metrics.record_cte(command.cross_track_error_m)
+            # CARLA PID: normal driving actuator
+            control = pid_backend.run_step(TARGET_SPEED_MPS)
 
-            # CONTROL CARLA, DECIDED DO DO IT DIRECTLY OR USE ACKERMANN
-            # Decide once whether to start terminal braking.
-            if (
-                TERMINAL_BRAKE_MODE == "direct_terminal"
-                and not terminal_brake_active
-                and should_start_terminal_brake(
-                    vehicle_moved,
-                    command.speed_mps,
-                    command.remaining_distance_m,
-                    thresholds=STOP_THRESHOLDS,
-                )
-            ):
-                terminal_brake_active = True
-                terminal_brake_start_speed = observed_speed
-                terminal_brake_start_remaining = (
-                    command.remaining_distance_m
-                )
-                terminal_brake_start_location = (
-                    vehicle.get_location()
-                )
+            vehicle.apply_control(control)
 
-                # Direct VehicleControl uses normalized
-                # steering, not an angle in radians.
-                terminal_brake_steer = (
-                    vehicle.get_control().steer
-                )
-
+            if step % 50 == 0:
                 print(
-                    f"[BRAKE START] step={step} "
-                    f"speed={observed_speed:.3f} "
-                    f"remaining="
-                    f"{terminal_brake_start_remaining:.3f} "
-                    f"brake={TERMINAL_BRAKE_FRACTION:.2f}"
+                    f"[CARLA PID] "
+                    f"step={step} "
+                    f"target={TARGET_SPEED_MPS:.2f}m/s "
+                    f"throttle={control.throttle:.3f} "
+                    f"brake={control.brake:.3f} "
+                    f"steer={control.steer:.3f}",
+                    flush=True,
                 )
-
-            # New control block:
-            actuation_mode = apply_drive_command(
-                vehicle,
-                command,
-                carla_api=carla,
-                settings=ACTUATION_SETTINGS,
-                terminal_brake_active=terminal_brake_active,
-                terminal_brake_steer=terminal_brake_steer,
-                pid_backend=pid_backend,
-            )
-
-            if actuation_mode == "direct_terminal":
-                terminal_brake_ticks += 1
             driven_frame = world.tick()
             # Test lidar
             # if semantic_lidar is not None and step % 20 == 0:
