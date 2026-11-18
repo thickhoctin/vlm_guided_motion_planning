@@ -334,7 +334,7 @@ def main():
                 )
 
             reference = proposed_route
-        if TURN_DEMO:
+        elif TURN_DEMO:
             spawn, proposed_route, turn_trace = find_turn_demo_route(
                 map_obj,
                 TARGET_SPEED_MPS,
@@ -873,7 +873,7 @@ def main():
             velocity = vehicle.get_velocity()
             
             # Maintain monotonic progress through a turning route.
-            if TURN_DEMO:
+            if TURN_DEMO or URBAN_ROUTE:
                 forward = transform.get_forward_vector()
 
                 tracking_x = (
@@ -1068,7 +1068,7 @@ def main():
             
             # Turning diagnostics: report route heading and
             # compare commanded steering with physical steering.
-            if TURN_DEMO or URBAN_ROUTE and 550 <= step <= 1600 and step % 20 == 0:
+            if (TURN_DEMO or URBAN_ROUTE) and 550 <= step <= 1600 and step % 20 == 0:
                 j = min(route_progress_idx, len(reference) - 2)
 
                 dx = reference[j + 1][0] - reference[j][0]
@@ -2006,7 +2006,6 @@ def main():
         if obstacle is not None:
             obstacle.destroy()
         
-
         print("Vehicle cleaned up; world settings restored.")
 
 
