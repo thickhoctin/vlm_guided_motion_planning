@@ -21,21 +21,12 @@ from scripts.cpp_bridge import (
     Config,
     Command,
     StopRisk,
-    LongitudinalState,
-    LongitudinalInput,
-    LongitudinalConfig,
     load_cpp_bridge,
     run_cpp_control_step,
 )
 from scripts.carla_runtime import (
     connect_or_launch_carla,
     update_spectator,
-)
-from scripts.stop_logic import (
-    StopThresholds,
-    should_capture_stop,
-    next_stop_streak,
-    should_start_terminal_brake,
 )
 from scripts.vlm_demo import (
     load_vlm_maneuver,
@@ -54,7 +45,6 @@ from scripts.drive_metrics import (
     LongitudinalStats,
     RouteStats,
     ShadowDecisionStats,
-    TerminalBrakeStats,
     format_drive_report,
     longitudinal_body_gap_m,
     SteeringMetricsAccumulator,
@@ -85,8 +75,6 @@ STOP_BUFFER_M = 5.0
 APPROACH_DECEL_MPS2 = 0.7
 # STOPPED_SPEED_MPS = 0.15
 STOP_STABLE_SPEED_MPS = 0.05
-STOP_STABLE_TICKS = 20
-MAX_STOP_ZONE_TICKS = 120
 
 PLAYBACK_SPEED = 1.0
 STOP_DISPLAY_SECONDS = 8.0
@@ -99,22 +87,8 @@ PLANNER_MODE = int(os.environ.get("PLANNER_MODE", "0"))
 OBSTACLE_SHADOW = (
     os.environ.get("OBSTACLE_SHADOW", "0") == "1"
 )
-TERMINAL_BRAKE_MODE = os.environ.get(
-    "TERMINAL_BRAKE_MODE", "ackermann"
-)
-
-TERMINAL_BRAKE_FRACTION = float(
-    os.environ.get("TERMINAL_BRAKE_FRACTION", "0.15")
-)
-
-MAX_TERMINAL_BRAKE_TICKS = 80
-
-# FIXED_STOP_ACCEL_LIMIT_MPS2 = 2.0
 
 STEERING_RATE_RADPS = 0.4
-LONGITUDINAL_FSM_SHADOW = (
-    os.environ.get("LONGITUDINAL_FSM_SHADOW", "0") == "1"
-)
 LOG_VERBOSE = (
     os.environ.get("CARLA_LOG_LEVEL", "compact")
     == "verbose"
@@ -151,14 +125,6 @@ USE_REAR_AXLE = os.environ.get(
 DASHBOARD = (
     os.environ.get("DASHBOARD", "0") == "1"
 )
-
-STOP_THRESHOLDS = StopThresholds(
-    buffer_m=STOP_BUFFER_M,
-    stable_speed_mps=STOP_STABLE_SPEED_MPS,
-    error_tolerance_m=STOP_ERROR_TOLERANCE_M,
-)
-
-
 
 def main():
     demo_enabled = VLM_ONESHOT or bool(VLM_DECISION_PATH)
@@ -201,22 +167,6 @@ def main():
             )
 
 
-
-    if TERMINAL_BRAKE_MODE not in {
-        "ackermann", "direct_terminal"
-    }:
-        raise ValueError("Unknown terminal brake mode")
-
-    if (
-        not math.isfinite(TERMINAL_BRAKE_FRACTION)
-        or not 0.0 < TERMINAL_BRAKE_FRACTION <= 0.5
-    ):
-        raise ValueError(
-            "Terminal brake fraction must be in (0, 0.5]"
-        )
-
-
-
     if not LIBRARY.exists():
         raise FileNotFoundError(
             f"Build the C++ bridge first: {LIBRARY}"
@@ -224,10 +174,6 @@ def main():
     
     library = load_cpp_bridge(LIBRARY)    
 
-    # client = carla.Client(
-    #     os.environ.get("CARLA_HOST", "127.0.0.1"), 2000
-    # )
-    # client.set_timeout(30.0)
     client = connect_or_launch_carla()
     # world = client.get_world()
     world = client.load_world(
@@ -641,62 +587,15 @@ def main():
         # Longitudinal dianostics
         longitudinal_metrics = LongitudinalMetricsAccumulator()
 
-        
-
-        # Stable stop dianostics:        
-        stop_stable = False
+        # Route completion monitoring only.
+        # CARLA PID remains responsible for braking.
         stop_success = False
-        stop_streak = 0
+        stop_stable = False
+        arrival_streak = 0
         max_stop_streak = 0
-        stop_zone_ticks = 0
-        vehicle_moved = False
 
-        stop_captured = False
-        capture_remaining_m = None
-        capture_location = None
-        hold_steer_norm = 0.0
-        
-        fsm_state = LongitudinalState(
-            0,   # Cruise
-            0.0
-        )
-
-        fsm_config = LongitudinalConfig(
-            TARGET_SPEED_MPS,
-            0.05,
-            STOP_BUFFER_M,
-            STOP_ERROR_TOLERANCE_M,
-            STOP_STABLE_SPEED_MPS,
-            0.5
-        )
-
-        fsm_phase_names = {
-            0: "CRUISE",
-            1: "STOP_APPROACH",
-            2: "STOP_HOLD",
-            3: "EMERGENCY_BRAKE",
-        }
-
-        print(
-            "[FSM EXPERIMENT] "
-            f"shadow_enabled={LONGITUDINAL_FSM_SHADOW}"
-        )
-        terminal_brake_active = False
-        terminal_brake_ticks = 0
-        terminal_brake_start_remaining = None
-        terminal_brake_start_speed = None
-        terminal_brake_start_location = None
-        terminal_brake_steer = 0.0
-
-        terminal_severe_ticks = 0
-        terminal_positive_throttle_ticks = 0
-        terminal_min_accel = float("inf")
-
-        print(
-            f"[BRAKE EXPERIMENT] "
-            f"mode={TERMINAL_BRAKE_MODE} "
-            f"fraction={TERMINAL_BRAKE_FRACTION:.2f}"
-        )        
+        ENDPOINT_TOLERANCE_M = 5.0
+        ARRIVAL_CONFIRM_TICKS = 5
         obstacle_decision_names = {
             0: "NOT_EVALUATED",
             1: "CONTINUE",
@@ -900,77 +799,6 @@ def main():
                 active_reference = reference
                 active_route = route
 
-            
-            if stop_captured:
-                # Once captured, never return to the
-                # Ackermann speed controller in this run.
-                vehicle.apply_control(
-                    carla.VehicleControl(
-                        throttle=0.0,
-                        brake=1.0,
-                        steer=hold_steer_norm,
-                        hand_brake=False
-                    )
-                )
-
-                world.tick()
-                
-                v = vehicle.get_velocity()
-                speed_hold = math.hypot(v.x, v.y)
-
-                loc = vehicle.get_location()
-                drift_m = math.hypot(
-                    loc.x - capture_location.x,
-                    loc.y - capture_location.y
-                )
-
-                stable = (
-                    speed_hold < STOP_STABLE_SPEED_MPS
-                    and drift_m <= 0.05
-                )
-
-                stop_streak = (
-                    stop_streak + 1 if stable else 0
-                )
-
-                max_stop_streak = max(
-                    max_stop_streak, stop_streak
-                )
-
-                stop_zone_ticks += 1
-
-                if stop_streak >= STOP_STABLE_TICKS:
-                    stop_stable = True
-
-                    capture_error_m = (
-                        capture_remaining_m - STOP_BUFFER_M
-                    )
-
-                    # Conservative position check:
-                    # account for movement since capture.
-                    stop_success = (
-                        abs(capture_error_m) + drift_m
-                        <= STOP_ERROR_TOLERANCE_M
-                    )
-
-                    print(
-                        f"[STOP SETTLED] step={step} "
-                        f"stable_ticks={stop_streak} "
-                        f"capture_error={capture_error_m:+.3f} "
-                        f"drift={drift_m:.3f} "
-                        f"target_met={stop_success}"
-                    )
-                    break
-
-                if stop_zone_ticks >= MAX_STOP_ZONE_TICKS:
-                    print(
-                        f"[STOP HOLD TIMEOUT] "
-                        f"longest_streak={max_stop_streak}"
-                    )
-                    break
-
-                continue
-
             # CARLA returns physical wheel angles in degrees.
             # This average is an initial approximation.
             left_deg = vehicle.get_wheel_steer_angle(
@@ -1158,173 +986,6 @@ def main():
                     )
 
                 previous_stop_risk_status = risk_status
-
-            
-            # The C++ metrics and the speed observation
-            # now correspond to the SAME simulator frame.
-            observed_speed = math.hypot(
-                velocity.x, velocity.y
-            )
-
-            if observed_speed >= 0.5:
-                vehicle_moved = True
-            
-            # P2.3D.4A.6B - Shadow-only FSM.
-            # The actual CARLA control command remains unchanged.
-
-            if LONGITUDINAL_FSM_SHADOW:
-                fsm_input = LongitudinalInput(
-                    observed_speed,
-                    command.speed_mps,
-                    command.remaining_distance_m,
-                    int(vehicle_moved),
-                    0  # No emergency trigger in this lesson
-                )
-
-                next_fsm_state = LongitudinalState()
-
-                fsm_status = (
-                    library.vlm_carla_longitudinal_supervisor_step(
-                        ct.byref(fsm_state),
-                        ct.byref(fsm_input),
-                        ct.byref(fsm_config),
-                        ct.byref(next_fsm_state)
-                    )
-                )
-
-                if fsm_status != 0:
-                    longitudinal_metrics.record_fsm_error()
-                    print(
-                        f"[FSM ERROR] step={step:03d} "
-                        f"status={fsm_status}"
-                    )
-                    # Do not overwrite the previous state.
-                    # Existing CARLA driving remains unchanged.
-
-                else:
-                    previous_phase = fsm_state.phase
-
-                    # Save the returned state for the next tick.
-                    fsm_state = next_fsm_state
-
-                    speed_reduction, premature_zero = (
-                        longitudinal_metrics.record_fsm_step(
-                            previous_phase=previous_phase,
-                            new_phase=fsm_state.phase,
-                            requested_speed_mps=command.speed_mps,
-                            allowed_speed_mps=fsm_state.max_allowed_speed_mps,
-                            remaining_distance_m=command.remaining_distance_m,
-                            stop_buffer_m=STOP_BUFFER_M,
-                            stop_error_tolerance_m=STOP_ERROR_TOLERANCE_M,
-                        )
-                    )
-                    if (
-                        (step % 10 == 0 and LOG_VERBOSE)
-                        or fsm_state.phase != previous_phase
-                    ):
-                        print(
-                            f"[FSM SHADOW] step={step:03d} "
-                            f"phase="
-                            f"{fsm_phase_names[fsm_state.phase]} "
-                            f"raw={command.speed_mps:.3f} "
-                            f"allowed="
-                            f"{fsm_state.max_allowed_speed_mps:.3f} "
-                            f"reduction={speed_reduction:.3f} "
-                            f"remaining="
-                            f"{command.remaining_distance_m:.3f} "
-                            f"premature_zero={premature_zero}"
-                        )
-
-            direct_brake_stopped = (
-                terminal_brake_active
-                and observed_speed < STOP_STABLE_SPEED_MPS
-            )
-
-            if (
-                direct_brake_stopped
-                or should_capture_stop(
-                    vehicle_moved,
-                    observed_speed,
-                    command.remaining_distance_m,
-                    command.speed_mps,
-                    thresholds=STOP_THRESHOLDS,
-                )
-            ):
-                stop_captured = True
-                capture_remaining_m = (
-                    command.remaining_distance_m
-                )
-                capture_location = vehicle.get_location()
-
-                # VehicleControl uses normalized steering,
-                # unlike Ackermann's steering in radians.
-                hold_steer_norm = vehicle.get_control().steer
-
-                print(
-                    f"[STOP CAPTURE] step={step} "
-                    f"speed={observed_speed:.3f} "
-                    f"remaining={capture_remaining_m:.3f}"
-                )
-                continue
-
-            # if in_stop_zone:
-            #     stop_zone_ticks += 1
-            if terminal_brake_ticks >= MAX_TERMINAL_BRAKE_TICKS:
-                print("[BRAKE TIMEOUT] Terminal stop not reached")
-                break
-            previous_streak = stop_streak
-
-            stop_streak = next_stop_streak(
-                stop_streak,
-                observed_speed,
-                command.speed_mps,
-                command.remaining_distance_m,
-                vehicle_moved,
-                thresholds=STOP_THRESHOLDS
-            )
-
-            max_stop_streak = max(
-                max_stop_streak, stop_streak
-            )
-
-            if previous_streak > 0 and stop_streak == 0:
-                print(
-                    f"[STOP RESET] step={step} "
-                    f"speed={observed_speed:.3f}"
-                )
-
-            if stop_streak >= STOP_STABLE_TICKS:
-                stop_stable = True
-
-                stop_error_m = (
-                    command.remaining_distance_m
-                    - STOP_BUFFER_M
-                )
-
-                stop_success = (
-                    abs(stop_error_m)
-                    <= STOP_ERROR_TOLERANCE_M
-                )
-
-                print(
-                    f"[STOP SETTLED] step={step} "
-                    f"speed={observed_speed:.3f} "
-                    f"stable_ticks={stop_streak}"
-                )
-
-                print(
-                    f"[STOP ACCURACY] "
-                    f"error={stop_error_m:+.3f}m "
-                    f"target_met={stop_success}"
-                )
-                break
-
-            if stop_zone_ticks >= MAX_STOP_ZONE_TICKS:
-                print(
-                    f"[STOP TIMEOUT] step={step} "
-                    f"longest_streak={max_stop_streak}"
-                )
-                break
 
             longitudinal_status = (
                 command.planner_longitudinal_status
@@ -1689,78 +1350,17 @@ def main():
             )
             actual_control_after = vehicle.get_control()
             simulation_dt = world.get_snapshot().timestamp.delta_seconds
-             # Capture the whole braking region and any spikes.
             
-            if terminal_brake_active:
-                terminal_min_accel = min(
-                    terminal_min_accel,
-                    measured_accel
-                )
-
-                if abs(measured_accel) > 6.0:
-                    terminal_severe_ticks += 1
-
-                if actual_control_after.throttle > 0.01:
-                    terminal_positive_throttle_ticks += 1
-
-                if terminal_brake_active:
-                    print(
-                        f"[BRAKE SAMPLE] step={step} "
-                        f"speed={speed_after_forward:.3f} "
-                        f"remaining before ="
-                        f"{command.remaining_distance_m:.3f} "
-                        f"accel={measured_accel:+.3f} "
-                        f"throttle="
-                        f"{actual_control_after.throttle:.3f} "
-                        f"brake="
-                        f"{actual_control_after.brake:.3f}"
-                    )
-
             # After computing measured_accel and actual_control_after
             severe_accel, unexpected_throttle = (
                 longitudinal_metrics.record_acceleration(
                     measured_accel_mps2=measured_accel,
-                    requested_speed_mps=command.speed_mps,
+                    requested_speed_mps=TARGET_SPEED_MPS,
                     actual_forward_speed_mps=speed_after_forward,
                     throttle=actual_control_after.throttle,
                     stable_speed_mps=STOP_STABLE_SPEED_MPS,
                 )
             )
-
-            approach_sample = (
-                LONGITUDINAL_FSM_SHADOW
-                and fsm_state.phase == 1
-                and step % 10 == 0
-            )
-
-            report_longitudinal = (
-                severe_accel
-                or unexpected_throttle
-                or approach_sample
-                or (
-                    LOG_VERBOSE
-                    and (step % 10 == 0 or step >= 215)
-                )
-            )
-
-            if report_longitudinal and LOG_VERBOSE:
-                label = (
-                    "ANOMALY" if severe_accel or unexpected_throttle
-                    else "APPROACH"
-                )
-
-                print(
-                    f"[{label}] step={step:03d} "
-                    f"v={speed_after_forward:.3f} "
-                    f"target={command.speed_mps:.3f} "
-                    f"remaining={command.remaining_distance_m:.3f} "
-                    f"accel={measured_accel:+.3f} "
-                    f"throttle={actual_control_after.throttle:.3f} "
-                    f"brake={actual_control_after.brake:.3f} "
-                    f"severe={severe_accel} "
-                    f"unexpected_throttle={unexpected_throttle}"
-                )
-
             
             if step % 10 ==0 and LOG_VERBOSE:
                 location = vehicle.get_location()
@@ -1801,6 +1401,47 @@ def main():
                         )
                     )
                 )
+            # Confirm route completion without overriding CARLA PID.
+            goal = turn_trace[-1][0].transform.location
+
+            goal_error_m = math.hypot(
+                new_location.x - goal.x,
+                new_location.y - goal.y,
+            )
+
+            velocity_now = vehicle.get_velocity()
+
+            speed_now_mps = math.hypot(
+                velocity_now.x,
+                velocity_now.y,
+            )
+
+            arrived = (
+                pid_backend.done
+                and goal_error_m <= ENDPOINT_TOLERANCE_M
+                and speed_now_mps < STOP_STABLE_SPEED_MPS
+            )
+
+            arrival_streak = arrival_streak + 1 if arrived else 0
+
+            max_stop_streak = max(
+                max_stop_streak,
+                arrival_streak,
+            )
+
+            if arrival_streak >= ARRIVAL_CONFIRM_TICKS:
+                stop_success = True
+                stop_stable = True
+
+                print(
+                    f"[URBAN ROUTE COMPLETE] "
+                    f"step={step} "
+                    f"distance={distance_traveled_m:.1f}m "
+                    f"goal_error={goal_error_m:.2f}m "
+                    f"speed={speed_now_mps:.3f}m/s",
+                    flush=True,
+                )
+                break
         # Build the final metrics report.
         final_location = vehicle.get_location()
 
@@ -1827,21 +1468,6 @@ def main():
                 dt_s=DT,
             )
 
-        brake_stats = None
-        if terminal_brake_active:
-            brake_stats = TerminalBrakeStats(
-                start_speed_mps=terminal_brake_start_speed,
-                start_remaining_m=terminal_brake_start_remaining,
-                distance_m=terminal_brake_start_location.distance(
-                    final_location
-                ),
-                ticks=terminal_brake_ticks,
-                min_accel_mps2=terminal_min_accel,
-                severe_ticks=terminal_severe_ticks,
-                positive_throttle_ticks=terminal_positive_throttle_ticks,
-                stop_success=stop_success,
-            )
-
         report = DriveReport(
             steering=steering_metrics.snapshot(
                 steering_rate_radps=STEERING_RATE_RADPS,
@@ -1861,7 +1487,7 @@ def main():
                 obstacle_gap_m=obstacle_gap_m,
             ),
             shadow=shadow_stats,
-            terminal_brake=brake_stats,
+            terminal_brake=None,
         )
 
         for line in format_drive_report(report):
