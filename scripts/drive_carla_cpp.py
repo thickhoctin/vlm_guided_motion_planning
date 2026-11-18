@@ -318,7 +318,7 @@ def main():
                 raise ValueError(
                     "Urban route currently requires the C++ controller"
                 )
-            spawn, proposed_route, urban_trace = find_urban_route(
+            spawn, proposed_route, turn_trace = find_urban_route(
                 map_obj,
                 TARGET_SPEED_MPS,
                 target_m=EXTENDED_ROUTE_M,

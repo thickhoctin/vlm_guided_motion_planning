@@ -343,16 +343,3 @@ def find_turn_demo_route(map_obj, speed_mps, direction):
         "route-length filters."
     )
 
-def find_urban_route(
-    map_obj,
-    speed_mps,
-    target_m=1000.0,
-    seed=42,
-):
-    import networkx as nx
-    from agents.navigation.global_route_planner import GlobalRoutePlanner
-    from agents.navigation.local_planner import RoadOption
-
-    planner = GlobalRoutePlanner(map_obj, 2.0)
-    spawns = map_obj.get_spawn_points()
-    ...
