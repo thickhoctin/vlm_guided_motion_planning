@@ -1,5 +1,3 @@
-
-# import ctypes as ct
 import math
 import os
 from pathlib import Path
@@ -11,17 +9,11 @@ import carla
 from scripts.route_planning import (
     route_length_m,
     cross_track_distance_m, 
-    build_reference,
-    find_turn_demo_route,
     find_urban_route,
 )
 from scripts.carla_runtime import (
     connect_or_launch_carla,
     update_spectator,
-)
-from scripts.vlm_demo import (
-    load_vlm_maneuver,
-    select_demo_route,
 )
 from scripts.sensor_manager import FrontCamera, SemanticLidar
 from scripts.event_sensors import DrivingEventSensors
@@ -30,17 +22,6 @@ from scripts.transfuser_observation import (
     tf_predicted_world_xy,
 )
 
-# from scripts.drive_metrics import (
-#     DriveReport,
-#     SteeringStats,
-#     LongitudinalStats,
-#     RouteStats,
-#     ShadowDecisionStats,
-#     format_drive_report,
-#     longitudinal_body_gap_m,
-#     SteeringMetricsAccumulator,
-#     LongitudinalMetricsAccumulator,
-# )
 from scripts.vehicle_setup import read_vehicle_geometry
 from scripts.dashboard_stream import (
     LatestLidarPublisher,
@@ -48,18 +29,17 @@ from scripts.dashboard_stream import (
 )
 
 
-CARLA_MAP = os.environ.get("CARLA_MAP", "Town01_Opt")
-URBAN_ROUTE = os.environ.get("URBAN_ROUTE", "0") == "1"
+CARLA_MAP = os.environ.get("CARLA_MAP", "Town10_Opt")
 URBAN_SEED = int(os.environ.get("URBAN_SEED", "42"))
 # Const
 ROOT = Path(__file__).resolve().parents[1]
 
 DT = 0.05
 SIMULATION_STEPS = int(
-    os.environ.get("SIMULATION_STEPS", "500")
+    os.environ.get("SIMULATION_STEPS", "12000")
 )
 EXTENDED_ROUTE_M = float(
-    os.environ.get("EXTENDED_ROUTE_M", "0")
+    os.environ.get("EXTENDED_ROUTE_M", "700")
 )
 STOP_STABLE_SPEED_MPS = 0.05
 
@@ -69,12 +49,6 @@ LOG_VERBOSE = (
     os.environ.get("CARLA_LOG_LEVEL", "compact")
     == "verbose"
 )
-VLM_DECISION_PATH = os.environ.get("VLM_DECISION_PATH")
-# Capture a fresh imag, run Qwen, then drive
-VLM_ONESHOT = os.environ.get("VLM_ONESHOT", "0") == "1"
-CAMERA_CAPTURE_ENABLED = (
-    os.environ.get("CAMERA_CAPTURE_ENABLED", "0") == "1"
-)
 TF_SHADOW_LIVE = os.environ.get("TF_SHADOW_LIVE", "0") == "1"
 TF_DRAW_WAYPOINTS = (
     os.environ.get("TF_DRAW_WAYPOINTS", "0") == "1"
@@ -83,14 +57,7 @@ TF_SHADOW_RECORD = (
     os.environ.get("TF_SHADOW_RECORD", "0") == "1"
     or TF_SHADOW_LIVE
 )
-CARLA_SCENE = os.environ.get("CARLA_SCENE", "clear").lower()
-DEMO_OBSTACLE_INDEX = 25 # 50m ahead
-DEMO_STOP_ENDPOINT_INDEX = 23 # 46m ahead
 MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
-TURN_DEMO = os.environ.get("TURN_DEMO", "").upper()
-
-
-
 TARGET_SPEED_MPS = float(
     os.environ.get("TARGET_SPEED_MPS", "2.5")
 )
@@ -103,39 +70,6 @@ DASHBOARD = (
 )
 
 def main():
-    demo_enabled = VLM_ONESHOT or bool(VLM_DECISION_PATH)
-    vlm_maneuver = None
-
-    if VLM_ONESHOT and VLM_DECISION_PATH:
-        raise ValueError(
-            "Choose either VLM_ONESHOT or VLM_DECISION_PATH"
-        )
-    
-    if demo_enabled:
-        if CARLA_SCENE not in {"clear", "blocked"}:
-            raise ValueError("Invalid demo scene")
-
-        if not VLM_ONESHOT:
-            record = json.loads(
-                Path(VLM_DECISION_PATH).read_text()
-            )
-
-            expected = f"p224_{CARLA_SCENE}_rgb.png"
-
-            if Path(record["image"]).name != expected:
-                raise ValueError(
-                    "Decision image/scenario mismatch"
-                )
-
-            vlm_maneuver = load_vlm_maneuver(
-                VLM_DECISION_PATH
-            )
-
-            print(
-                f"[VLM REPLAY] scene={CARLA_SCENE} "
-                f"maneuver={vlm_maneuver}"
-            )
-
     client = connect_or_launch_carla()
     # world = client.get_world()
     world = client.load_world(
@@ -147,8 +81,7 @@ def main():
         #     | carla.MapLayer.StreetLights
         # ),
     )
-    if demo_enabled:
-        world.set_weather(carla.WeatherParameters.ClearNoon)
+    world.set_weather(carla.WeatherParameters.ClearNoon)
 
     if world.get_settings().synchronous_mode:
         raise RuntimeError(
@@ -195,125 +128,31 @@ def main():
 
         map_obj = world.get_map()
 
-        reference = None
-        turn_trace  = None
-        if URBAN_ROUTE:
-            if TURN_DEMO or demo_enabled:
-                raise ValueError(
-                "URBAN_ROUTE cannot be combined with "
-                "TURN_DEMO or the old VLM demo"
-            )
+        # Select one validated urban route.
+        spawn, reference, urban_trace = find_urban_route(
+            map_obj,
+            TARGET_SPEED_MPS,
+            target_m=EXTENDED_ROUTE_M,
+            seed=URBAN_SEED,
+        )
 
-            spawn, proposed_route, turn_trace = find_urban_route(
-                map_obj,
-                TARGET_SPEED_MPS,
-                target_m=EXTENDED_ROUTE_M,
-                seed=URBAN_SEED,
-            )
-            vehicle = world.try_spawn_actor(
-                blueprint,
-                spawn
-            )
-            if vehicle is None:
-                raise RuntimeError(
-                    "Selected urban-route spawn is occupied"
-                )
-
-            reference = proposed_route
-        elif TURN_DEMO:
-            spawn, proposed_route, turn_trace = find_turn_demo_route(
-                map_obj,
-                TARGET_SPEED_MPS,
-                TURN_DEMO,
-            )
-
-            vehicle = world.try_spawn_actor(
-                blueprint,
-                spawn,
-            )
-
-            if vehicle is None:
-                raise RuntimeError(
-                    "Selected turn-route spawn point is occupied"
-                )
-
-            reference = proposed_route
-        else:
-            for spawn in map_obj.get_spawn_points():
-                start_wp = map_obj.get_waypoint(
-                    spawn.location,
-                    project_to_road=True,
-                    lane_type=carla.LaneType.Driving
-                )
-
-                if start_wp is None:
-                    continue
-
-                proposed_route = build_reference(
-                    start_wp, TARGET_SPEED_MPS, distance_m=(
-                        EXTENDED_ROUTE_M if EXTENDED_ROUTE_M > 0 else 50.0
-                    ),
-                    allow_junctions=EXTENDED_ROUTE_M > 0,
-                )
-                # if has less than 12 waypoint
-                if len(proposed_route) < 12:
-                    continue
-                # check if the route pass the route test
-                if EXTENDED_ROUTE_M > 0:
-                    planned_m = route_length_m(proposed_route)
-                    if planned_m < EXTENDED_ROUTE_M - 2.5:
-                        continue
-
-                vehicle = world.try_spawn_actor(
-                    blueprint, spawn
-                )
-
-                if vehicle is not None:
-                    reference = proposed_route
-                    break
-                if EXTENDED_ROUTE_M > 0:
-                    z = vehicle.get_location().z + 0.3
-
-                    for a, b in zip(reference, reference[1:]):
-                        world.debug.draw_line(
-                            carla.Location(x=a[0], y=a[1], z=z),
-                            carla.Location(x=b[0], y=b[1], z=z),
-                            thickness=0.08,
-                            color=carla.Color(r=0, g=255, b=0),
-                            life_time=400.0,
-                        )
-                # Audit the selected route before starting the drive.
-                junction_ids = set()
-
-                for x, y, _ in reference:
-                    wp = map_obj.get_waypoint(
-                        carla.Location(
-                            x=x,
-                            y=y,
-                            z=vehicle.get_location().z,
-                        ),
-                        project_to_road=True,
-                        lane_type=carla.LaneType.Driving,
-                    )
-
-                    if wp is not None and wp.is_junction:
-                        junction = wp.get_junction()
-                        if junction is not None:
-                            junction_ids.add(junction.id)
-
-                print(
-                    "\n"
-                    f"[ROUTE AUDIT] "
-                    f"length={route_length_m(reference):.1f}m "
-                    f"junctions={len(junction_ids)} "
-                    f"junction_ids={sorted(junction_ids)}"
-                )
-
+        vehicle = world.try_spawn_actor(
+            blueprint,
+            spawn,
+        )
 
         if vehicle is None:
             raise RuntimeError(
-                "No suitable free spawn point found"
+                "Selected urban-route spawn is occupied"
             )
+
+        print(
+            f"[URBAN ROUTE] "
+            f"length={route_length_m(reference):.1f}m "
+            f"waypoints={len(reference)} "
+            f"seed={URBAN_SEED}",
+            flush=True,
+        )
         event_sensors = DrivingEventSensors(
             world,
             vehicle,
@@ -325,19 +164,9 @@ def main():
         )
         vehicle.set_autopilot(False)
         update_spectator(world, vehicle)
-        
-        pid = vehicle.get_ackermann_controller_settings()
-
-        print(
-            f"[PID SETTINGS] "
-            f"speed=({pid.speed_kp}, {pid.speed_ki}, "
-            f"{pid.speed_kd}) "
-            f"accel=({pid.accel_kp}, {pid.accel_ki}, "
-            f"{pid.accel_kd})"
-        )
 
         # Init camera
-        if VLM_ONESHOT or CAMERA_CAPTURE_ENABLED or TF_SHADOW_RECORD or DASHBOARD:
+        if TF_SHADOW_RECORD or DASHBOARD:
             front_camera = FrontCamera(
                 world,
                 vehicle,
@@ -354,110 +183,6 @@ def main():
             print("[LIDAR] Semantic LiDAR attached", flush=True)
 
         world.tick()
-        tf_navigation_reference = reference
-        if demo_enabled:
-            if CARLA_SCENE == "blocked":
-                obstacle_x, obstacle_y, _ = reference[DEMO_OBSTACLE_INDEX]
-                obstacle_wp = map_obj.get_waypoint(
-                    carla.Location(
-                        x=obstacle_x,
-                        y=obstacle_y,
-                        z=vehicle.get_location().z,
-                    ),
-                    project_to_road=True,
-                    lane_type=carla.LaneType.Driving,
-                )
-                if obstacle_wp is None:
-                    raise RuntimeError("No obstacle waypoint")
-                obstacle_transform = obstacle_wp.transform
-                obstacle_transform.location.z += 0.15
-                obstacle = world.try_spawn_actor(
-                    blueprint,
-                    obstacle_transform
-                )
-                if obstacle is None:
-                    raise RuntimeError("Obstacle spawn failed")
-                obstacle.set_simulate_physics(False)
-                print("[DEMO] Physical obstacle:", obstacle.id)
-            if VLM_ONESHOT:
-                image_path = (ROOT / "outputs" / "carla" / f"p224_{CARLA_SCENE}_rgb.png")
-                if front_camera is None:
-                    raise RuntimeError("Front camera not initialized")
-
-                # The driver owns this simulation tick.
-                frame_id = world.tick()
-
-                # Wait for the image from exactly this CARLA frame.
-                frame = front_camera.buffer.wait_for(
-                    frame_id,
-                    timeout_s=20.0,
-                )
-
-                frame.save_rgb(image_path)
-
-                print(
-                    f"[CAMERA] frame={frame.frame_id} "
-                    f"timestamp={frame.timestamp_s:.3f}s "
-                    f"image={image_path}"
-                )
-                result_path = (ROOT / "outputs" / "vlm" / f"{image_path.stem}_decision.json")
-
-                # prevent using old result
-                result_path.unlink(missing_ok=True)
-                print(
-                    f"[VLM CHECKPOINT] frame={frame_id} "
-                    "simulation advancement paused"
-                )
-                vlm_python = os.environ.get(
-                    "VLM_PYTHON",
-                    sys.executable,
-                )
-                subprocess.run(
-                    [
-                        vlm_python,
-                        "-u",
-                        str(ROOT / "scripts" / "vlm_decision.py"),
-                        str(image_path)
-                    ],
-                    cwd=ROOT,
-                    check=True,
-                    timeout=120,
-                )
-                if not result_path.is_file():
-                    raise RuntimeError("VLM result file was not created")
-                record = json.loads(result_path.read_text(encoding="utf-8"))
-                # check if correct reference image
-                if Path(record["image"]).resolve() != image_path.resolve():
-                    raise RuntimeError( "VLM result references the wrong image")
-                decision = record["decision"]
-                if decision.get("valid") is not True:
-                    raise RuntimeError("Invalid VLM output; aborting driving")
-                ahead = decision.get("vehicle_ahead")
-                if type(ahead) is not bool:
-                    raise RuntimeError("Invalid vehicle_ahead field")
-                expected_maneuver =("STOP" if ahead else "KEEP_LANE")
-                # Check if the same maneuver
-                if decision.get("maneuver") != expected_maneuver:
-                    raise RuntimeError("Contradictory VLM decision")
-                vlm_maneuver = load_vlm_maneuver(str(result_path))
-                print(
-                    f"[VLM CHECKPOINT] "
-                    f"frame={frame_id} "
-                    f"maneuver={vlm_maneuver} "
-                    f"inference={record['generation_seconds']}s"
-                )
-            reference, decision_source = select_demo_route(
-                reference,
-                vlm_maneuver,
-                obstacle is not None,
-                stop_endpoint_index=DEMO_STOP_ENDPOINT_INDEX,
-            )
-
-            print(
-                f"[DEMO] source={decision_source} "
-                f"route_waypoints={len(reference)}"
-            )
-        
         geometry = read_vehicle_geometry(
             vehicle,
             use_rear_axle=USE_REAR_AXLE,
@@ -469,15 +194,15 @@ def main():
         # CARLA PID is the only normal driving controller.
         from scripts.carla_pid_backend import CarlaPidBackend
 
-        if turn_trace is None:
+        if not urban_trace:
             raise RuntimeError(
-                "CARLA PID requires a GlobalRoutePlanner trace"
+                "CARLA PID requires a valid urban route trace"
             )
 
         pid_backend = CarlaPidBackend(
             vehicle=vehicle,
             map_obj=map_obj,
-            route_trace=turn_trace,
+            route_trace=urban_trace,
             dt_s=DT,
             cruise_speed_mps=TARGET_SPEED_MPS,
         )
@@ -517,23 +242,22 @@ def main():
         previous_obstacle_decision = None
 
         distance_traveled_m = 0.0
-        route_progress_idx = 0
-        if turn_trace is not None:
-            for (a, _), (b, _) in zip(
-                turn_trace, turn_trace[1:]
-            ):
-                p1 = a.transform.location + carla.Location(z=0.3)
-                p2 = b.transform.location + carla.Location(z=0.3)
+        route_progress_idx = 0     
+        for (a, _), (b, _) in zip(
+            urban_trace, urban_trace[1:]
+        ):
+            p1 = a.transform.location + carla.Location(z=0.3)
+            p2 = b.transform.location + carla.Location(z=0.3)
 
-                world.debug.draw_line(
-                    p1,
-                    p2,
-                    thickness=0.10,
-                    color=carla.Color(r=40, g=140, b=85),
-                    life_time=180.0,
-                )
+            world.debug.draw_line(
+                p1,
+                p2,
+                thickness=0.10,
+                color=carla.Color(r=40, g=140, b=85),
+                life_time=180.0,
+            )
 
-            print("[TURN ROUTE] Green route drawn in CARLA")
+        print("[TURN ROUTE] Green route drawn in CARLA")
 
         # Init TF Recorder
         if TF_SHADOW_RECORD:
@@ -548,7 +272,7 @@ def main():
                 run_dir=(
                     ROOT / "outputs" / "transfuser_shadow" / run_name
                 ),
-                reference_route=tf_navigation_reference,
+                reference_route=reference,
                 start_frame_id=world.get_snapshot().frame,
                 sim_dt_s=DT,
                 sample_every_frames=10,
@@ -791,7 +515,7 @@ def main():
                 ):
                     if rgb_publisher.publish(frame):
                         last_published_rgb_frame = frame.frame_id
-            # Draw only the upcoming C++ reference route.
+            # Draw only the upcoming urban reference route.
             if step % 10 == 0:
                 ego = vehicle.get_location()
                 draw_z = ego.z + 0.20
@@ -959,20 +683,6 @@ def main():
             # Simulation time stays fixed at DT = 0.05 s.
             update_spectator(world, vehicle)
             new_location = vehicle.get_location()
-            
-            # Compare this tick's steering command with
-            # wheel feedback after the simulator advances.
-            if TURN_DEMO and 950 <= step <= 1600 and step % 20 == 0:
-                fl_after = vehicle.get_wheel_steer_angle(
-                    carla.VehicleWheelLocation.FL_Wheel
-                )
-                fr_after = vehicle.get_wheel_steer_angle(
-                    carla.VehicleWheelLocation.FR_Wheel
-                )
-
-                actual_after = math.radians(
-                    0.5 * (fl_after + fr_after)
-                )
 
             distance_traveled_m += math.hypot(
                 new_location.x - transform.location.x,
@@ -1052,7 +762,7 @@ def main():
                     )
                 )
             # Confirm route completion without overriding CARLA PID.
-            goal = turn_trace[-1][0].transform.location
+            goal = urban_trace[-1][0].transform.location
 
             goal_error_m = math.hypot(
                 new_location.x - goal.x,
