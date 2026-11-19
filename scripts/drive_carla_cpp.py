@@ -49,14 +49,18 @@ LOG_VERBOSE = (
     os.environ.get("CARLA_LOG_LEVEL", "compact")
     == "verbose"
 )
-TF_SHADOW_LIVE = os.environ.get("TF_SHADOW_LIVE", "0") == "1"
+DASHBOARD = (
+    os.environ.get("DASHBOARD", "0") == "1"
+)
+TF_SHADOW_LIVE = (DASHBOARD or os.environ.get("TF_SHADOW_LIVE", "0") == "1")
+QWEN_SHADOW = (
+    DASHBOARD
+    and os.environ.get("QWEN_SHADOW", "0") == "1"
+)
 TF_DRAW_WAYPOINTS = (
     os.environ.get("TF_DRAW_WAYPOINTS", "0") == "1"
 )
-TF_SHADOW_RECORD = (
-    os.environ.get("TF_SHADOW_RECORD", "0") == "1"
-    or TF_SHADOW_LIVE
-)
+
 MAX_CTE_M = float(os.environ.get("MAX_CTE_M", 1.5))
 TARGET_SPEED_MPS = float(
     os.environ.get("TARGET_SPEED_MPS", "2.5")
@@ -65,9 +69,7 @@ USE_REAR_AXLE = os.environ.get(
     "USE_REAR_AXLE", "0"
 ) == "1"
 
-DASHBOARD = (
-    os.environ.get("DASHBOARD", "0") == "1"
-)
+
 
 def main():
     client = connect_or_launch_carla()
@@ -97,7 +99,6 @@ def main():
     original_settings = world.get_settings()
     vehicle = None
     settings_changed = False
-    obstacle = None
 
     front_camera = None
     semantic_lidar = None
@@ -166,15 +167,13 @@ def main():
         update_spectator(world, vehicle)
 
         # Init camera
-        if TF_SHADOW_RECORD or DASHBOARD:
+        if DASHBOARD:
             front_camera = FrontCamera(
                 world,
                 vehicle,
                 max_frames=64,
             )
             print("[CAMERA] Persistent front camera attached")
-        # Init Lidar
-        if DASHBOARD:
             semantic_lidar = SemanticLidar(
                 world,
                 vehicle,
@@ -227,19 +226,6 @@ def main():
 
         ENDPOINT_TOLERANCE_M = 5.0
         ARRIVAL_CONFIRM_TICKS = 5
-        obstacle_decision_names = {
-            0: "NOT_EVALUATED",
-            1: "CONTINUE",
-            2: "AVOID",
-            3: "STOP_REQUESTED",
-            4: "PLANNER_ERROR",
-        }
-
-        obstacle_decision_counts = {
-            code: 0 for code in obstacle_decision_names
-        }
-
-        previous_obstacle_decision = None
 
         distance_traveled_m = 0.0
         route_progress_idx = 0     
@@ -259,86 +245,111 @@ def main():
 
         print("[TURN ROUTE] Green route drawn in CARLA")
 
-        # Init TF Recorder
-        if TF_SHADOW_RECORD:
-            if front_camera is None:
-                raise RuntimeError("Front camera required for TransFuser")
-
-            run_name = (
-                f"run_{int(time.time() * 1000)}_{os.getpid()}"
-            )
-
-            tf_shadow_recorder = TransfuserShadowRecorder(
-                run_dir=(
-                    ROOT / "outputs" / "transfuser_shadow" / run_name
-                ),
-                reference_route=reference,
-                start_frame_id=world.get_snapshot().frame,
-                sim_dt_s=DT,
-                sample_every_frames=10,
-                past_offset_frames=20,
-                rear_axle_offset_m=rear_axle_offset_m,
-            )
-
-            print("[TF SHADOW] Observation recorder initialized")
-            if TF_SHADOW_LIVE:
-                raw_checkpoint = os.environ.get("TF_CHECKPOINT")
-                if not raw_checkpoint:
-                    raise ValueError("TF_SHADOW_LIVE = 1 requires TF_CHECKPOINT")
-                checkpoint = Path(raw_checkpoint).expanduser()
-                if not checkpoint.is_absolute():
-                    checkpoint = ROOT / checkpoint
-                if not checkpoint.is_file():
-                    raise FileNotFoundError(checkpoint)
-                log_path = tf_shadow_recorder.run_dir / "tf_live_worker.log"
-                tf_live_log = log_path.open("w", encoding="utf-8")
-                tf_live_process = subprocess.Popen(
-                    [
-                        sys.executable, "-u", "-m", "scripts.transfuser_live_shadow",
-                        "--run-dir", str(tf_shadow_recorder.run_dir),
-                        "--checkpoint", str(checkpoint.resolve()),
-                        "--device", "cuda", "--follow",
-                    ],
-                    cwd=ROOT,
-                    stdout=tf_live_log,
-                    stderr=subprocess.STDOUT,
-                )
-                print(f"[TF LIVE] GPU worker launched; log={log_path}")
-        # Init dashboard lidar recorder
+        # One run directory for the entire perception pipeline.
         if DASHBOARD:
-            if tf_shadow_recorder is not None:
-                stream_dir = tf_shadow_recorder.run_dir
-            else:
-                stream_dir = (
-                    ROOT
-                    / "outputs"
-                    / "dashboard"
-                    / f"run_{int(time.time() * 1000)}_{os.getpid()}"
-                )
+            run_name = f"run_{int(time.time() * 1000)}_{os.getpid()}"
 
+            run_dir = (
+                ROOT / "outputs" / "transfuser_shadow" / run_name
+            )
+            run_dir.mkdir(parents=True, exist_ok=False)
+
+            print(f"[RUN DIR] {run_dir}", flush=True)
+
+            # Stream camera and LiDAR data.
             lidar_publisher = LatestLidarPublisher(
-                stream_dir / "latest_lidar.bin"
+                run_dir / "latest_lidar.bin"
+            )
+
+            rgb_publisher = LatestRGBPublisher(
+                run_dir / "latest_rgb.bin"
             )
 
             print(
                 f"[LIDAR STREAM] {lidar_publisher.path}",
                 flush=True,
             )
-            rgb_publisher = LatestRGBPublisher(
-                stream_dir / "latest_rgb.bin"
+            print(
+                f"[RGB STREAM] {rgb_publisher.path}",
+                flush=True,
             )
-            print(f"[RGB STREAM] {rgb_publisher.path}")
-        if os.environ.get("QWEN_SHADOW", "0") == "1":
-            if not DASHBOARD:
-                raise RuntimeError("QWEN_SHADOW requires DASHBOARD=1")
-            ready_path = stream_dir / "qwen_ready"
-            deadline = time.monotonic() + 90.0
-            print("[QWEN] Waiting for worker readiness", flush=True)
-            while not ready_path.is_file():
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("Qwen worker startup timed out")
-                time.sleep(0.1)
-            print("[QWEN] Worker ready", flush=True)
+
+            # TransFuser: recording and live inference belong together.
+            if TF_SHADOW_LIVE:
+                tf_shadow_recorder = TransfuserShadowRecorder(
+                    run_dir=run_dir,
+                    reference_route=reference,
+                    start_frame_id=world.get_snapshot().frame,
+                    sim_dt_s=DT,
+                    sample_every_frames=10,
+                    past_offset_frames=20,
+                    rear_axle_offset_m=rear_axle_offset_m,
+                )
+
+                raw_checkpoint = os.environ.get("TF_CHECKPOINT")
+
+                if not raw_checkpoint:
+                    raise ValueError(
+                        "TF_SHADOW_LIVE requires TF_CHECKPOINT"
+                    )
+
+                checkpoint = Path(raw_checkpoint).expanduser()
+
+                if not checkpoint.is_absolute():
+                    checkpoint = ROOT / checkpoint
+
+                if not checkpoint.is_file():
+                    raise FileNotFoundError(checkpoint)
+
+                log_path = run_dir / "tf_live_worker.log"
+                tf_live_log = log_path.open(
+                    "w",
+                    encoding="utf-8",
+                )
+
+                tf_live_process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-u",
+                        "-m",
+                        "scripts.transfuser_live_shadow",
+                        "--run-dir",
+                        str(run_dir),
+                        "--checkpoint",
+                        str(checkpoint.resolve()),
+                        "--device",
+                        "cuda",
+                        "--follow",
+                    ],
+                    cwd=ROOT,
+                    stdout=tf_live_log,
+                    stderr=subprocess.STDOUT,
+                )
+
+                print(
+                    f"[TF LIVE] GPU worker launched; log={log_path}",
+                    flush=True,
+                )
+
+            # Qwen worker is currently launched by the external run.sh.
+            if QWEN_SHADOW:
+                ready_path = run_dir / "qwen_ready"
+                deadline = time.monotonic() + 90.0
+
+                print(
+                    "[QWEN] Waiting for worker readiness",
+                    flush=True,
+                )
+
+                while not ready_path.is_file():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            "Qwen worker startup timed out"
+                        )
+
+                    time.sleep(0.1)
+
+                print("[QWEN] Worker ready", flush=True)
 
         # Allow model init
         for remaining in range(12, 0, -1):
@@ -896,8 +907,6 @@ def main():
 
         if settings_changed:
             world.apply_settings(original_settings)
-        if obstacle is not None:
-            obstacle.destroy()
         
         print("Vehicle cleaned up; world settings restored.")
 
