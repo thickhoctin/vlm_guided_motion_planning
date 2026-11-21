@@ -221,9 +221,7 @@ def main():
         # Route completion monitoring only.
         # CARLA PID remains responsible for braking.
         stop_success = False
-        stop_stable = False
         arrival_streak = 0
-        max_stop_streak = 0
 
         ENDPOINT_TOLERANCE_M = 5.0
         ARRIVAL_CONFIRM_TICKS = 5
@@ -244,7 +242,7 @@ def main():
                 life_time=180.0,
             )
 
-        print("[TURN ROUTE] Green route drawn in CARLA")
+        print("[URBAN ROUTE] Reference drawn in CARLA")
 
         # One run directory for the entire perception pipeline.
         if DASHBOARD:
@@ -371,7 +369,6 @@ def main():
         # Start driving
         for step in range(SIMULATION_STEPS):
             transform = vehicle.get_transform()
-            velocity = vehicle.get_velocity()
             
             # Track ego progress along the existing reference.
             # This no longer constructs C++ waypoint arrays.
@@ -407,44 +404,6 @@ def main():
                     flush=True,
                 )
 
-            # CARLA returns physical wheel angles in degrees.
-            # This average is an initial approximation.
-            left_deg = vehicle.get_wheel_steer_angle(
-                carla.VehicleWheelLocation.FL_Wheel
-            )
-            right_deg = vehicle.get_wheel_steer_angle(
-                carla.VehicleWheelLocation.FR_Wheel
-            )
-
-            steering_right = math.radians(
-                0.5 * (left_deg + right_deg)
-            )
-            
-            # Debug early CARLA physics and controller feedback.
-            forward = transform.get_forward_vector()
-
-            forward_speed = (
-                velocity.x * forward.x +
-                velocity.y * forward.y
-            )
-
-            actual_control = vehicle.get_control()
-
-            if step < 12 and LOG_VERBOSE: 
-                print(
-                    f"[DEBUG step={step:03d}] "
-                    f"forward_speed={forward_speed:+.6f} m/s "
-                    f"vx={velocity.x:+.6f} "
-                    f"vy={velocity.y:+.6f} "
-                    f"wheel_L={left_deg:+.3f} deg "
-                    f"wheel_R={right_deg:+.3f} deg "
-                    f"steering_feedback={steering_right:+.6f} rad "
-                    f"throttle={actual_control.throttle:.3f} "
-                    f"brake={actual_control.brake:.3f} "
-                    f"hand_brake={actual_control.hand_brake} "
-                    f"gear={actual_control.gear}",
-                    flush=True
-                )
             # Independent route-deviation monitor.
             window_start = max(0, route_progress_idx - 5)
             window_end = min(len(reference), route_progress_idx + 30)
@@ -481,31 +440,8 @@ def main():
                 break
             # CARLA PID: normal driving actuator
             control = pid_backend.run_step(TARGET_SPEED_MPS)
-
             vehicle.apply_control(control)
-
-            if step % 50 == 0:
-                print(
-                    f"[CARLA PID] "
-                    f"step={step} "
-                    f"target={TARGET_SPEED_MPS:.2f}m/s "
-                    f"throttle={control.throttle:.3f} "
-                    f"brake={control.brake:.3f} "
-                    f"steer={control.steer:.3f}",
-                    flush=True,
-                )
             driven_frame = world.tick()
-            # Test lidar
-            # if semantic_lidar is not None and step % 20 == 0:
-            #     scan = semantic_lidar.buffer.latest()
-
-            #     if scan is not None:
-            #         print(
-            #             f"[LIDAR] frame={scan.frame_id} "
-            #             f"points={len(scan.raw_data) // 24} "
-            #             f"timestamp={scan.timestamp_s:.3f}s",
-            #             flush=True,
-            #         )
             # Lidar publisher
             if lidar_publisher is not None and semantic_lidar is not None:
                 scan = semantic_lidar.buffer.latest()
@@ -700,6 +636,29 @@ def main():
                 new_location.x - transform.location.x,
                 new_location.y - transform.location.y,
             )
+            # CARLA PID telemetry: command from this tick,
+            # vehicle measurements after world.tick().
+            if step % 50 == 0:
+                observed_velocity = vehicle.get_velocity()
+
+                actual_speed_mps = math.hypot(
+                    observed_velocity.x,
+                    observed_velocity.y,
+                )
+
+                print(
+                    f"[DRIVE] "
+                    f"step={step} "
+                    f"frame={driven_frame} "
+                    f"speed={actual_speed_mps:.2f}m/s "
+                    f"target={TARGET_SPEED_MPS:.2f}m/s "
+                    f"cte_pre_tick={cte:.3f}m "
+                    f"distance={distance_traveled_m:.2f}m "
+                    f"cmd_throttle={control.throttle:.3f} "
+                    f"cmd_brake={control.brake:.3f} "
+                    f"cmd_steer={control.steer:.3f}",
+                    flush=True,
+                )
             target_wall_time = (
                 drive_start_wall
                 + (step + 1) * DT / PLAYBACK_SPEED
@@ -711,68 +670,6 @@ def main():
 
             if remaining_wait > 0.0:
                 time.sleep(remaining_wait)
-            velocity_after = vehicle.get_velocity()
-            forward_after = (
-                vehicle.get_transform().get_forward_vector()
-            )
-
-            speed_after_forward = (
-                velocity_after.x * forward_after.x
-                + velocity_after.y * forward_after.y
-            )
-
-            measured_accel = (
-                speed_after_forward - forward_speed
-            ) / DT
-
-            # # Compare 2 accel measurements
-            # acceleration_world = vehicle.get_acceleration()
-            # forward_after = (vehicle.get_transform().get_forward_vector())
-            # acceleration_carla_forward = (
-            #     acceleration_world.x * forward_after.x +
-            #     acceleration_world.y * forward_after.y +
-            #     acceleration_world.z * forward_after.z
-            # )
-            # actual_control_after = vehicle.get_control()
-            # simulation_dt = world.get_snapshot().timestamp.delta_seconds
-            
-            if step % 10 ==0 and LOG_VERBOSE:
-                location = vehicle.get_location()
-                velocity_now = vehicle.get_velocity()
-
-                speed = math.sqrt(
-                    velocity_now.x ** 2 +
-                    velocity_now.y ** 2
-                )
-
-                print(
-                    f"step={step:03d} "
-                    f"speed={speed:.2f} m/s "
-                    f"x={location.x:.2f} "
-                    f"y={location.y:.2f}"
-                )
-                print("\n")
-                print(
-                    f"[LONG RESPONSE] step={step:03d} "
-                    f"accel_measured={measured_accel:+.3f} "
-                    f"accel_commanded="
-                )
-
-                forward = vehicle.get_transform().get_forward_vector()
-
-                world.get_spectator().set_transform(
-                    carla.Transform(
-                        location + carla.Location(
-                            x=-7.0 * forward.x,
-                            y=-7.0 * forward.y,
-                            z=3.0
-                        ),
-                        carla.Rotation(
-                            pitch=-12.0,
-                            yaw=vehicle.get_transform().rotation.yaw
-                        )
-                    )
-                )
             # Confirm route completion without overriding CARLA PID.
             goal = urban_trace[-1][0].transform.location
 
@@ -796,15 +693,8 @@ def main():
 
             arrival_streak = arrival_streak + 1 if arrived else 0
 
-            max_stop_streak = max(
-                max_stop_streak,
-                arrival_streak,
-            )
-
             if arrival_streak >= ARRIVAL_CONFIRM_TICKS:
                 stop_success = True
-                stop_stable = True
-
                 print(
                     f"[URBAN ROUTE COMPLETE] "
                     f"step={step} "

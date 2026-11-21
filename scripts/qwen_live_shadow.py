@@ -29,6 +29,13 @@ def follow_rgb(run_dir: Path):
         # Ignore missing snapshots
         # and frames we have already processed
         if snapshot["frame_id"] <= last_frame_id:
+            if done_path.exists():
+                print(
+                    f"[QWEN] RGB stream complete "
+                    f"last_frame={last_frame_id}",
+                    flush=True,
+                )
+                return
             time.sleep(0.05)
             continue
         # Print frame_id, timestamp,
