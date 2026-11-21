@@ -52,7 +52,7 @@ LOG_VERBOSE = (
 DASHBOARD = (
     os.environ.get("DASHBOARD", "0") == "1"
 )
-TF_SHADOW_LIVE = (DASHBOARD or os.environ.get("TF_SHADOW_LIVE", "0") == "1")
+TF_SHADOW_LIVE = (DASHBOARD and os.environ.get("TF_SHADOW_LIVE", "0") == "1")
 QWEN_SHADOW = (
     DASHBOARD
     and os.environ.get("QWEN_SHADOW", "0") == "1"
@@ -114,6 +114,7 @@ def main():
     tf_shadow_recorder = None
     tf_live_process = None
     tf_live_log = None
+    run_dir = None
     
     try:
         settings = world.get_settings()
@@ -724,16 +725,16 @@ def main():
                 speed_after_forward - forward_speed
             ) / DT
 
-            # Compare 2 accel measurements
-            acceleration_world = vehicle.get_acceleration()
-            forward_after = (vehicle.get_transform().get_forward_vector())
-            acceleration_carla_forward = (
-                acceleration_world.x * forward_after.x +
-                acceleration_world.y * forward_after.y +
-                acceleration_world.z * forward_after.z
-            )
-            actual_control_after = vehicle.get_control()
-            simulation_dt = world.get_snapshot().timestamp.delta_seconds
+            # # Compare 2 accel measurements
+            # acceleration_world = vehicle.get_acceleration()
+            # forward_after = (vehicle.get_transform().get_forward_vector())
+            # acceleration_carla_forward = (
+            #     acceleration_world.x * forward_after.x +
+            #     acceleration_world.y * forward_after.y +
+            #     acceleration_world.z * forward_after.z
+            # )
+            # actual_control_after = vehicle.get_control()
+            # simulation_dt = world.get_snapshot().timestamp.delta_seconds
             
             if step % 10 ==0 and LOG_VERBOSE:
                 location = vehicle.get_location()
@@ -841,29 +842,11 @@ def main():
             time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
-        # Close shadow recorder
+        # 1. Finish writing TransFuser observations.
         if tf_shadow_recorder is not None:
             tf_shadow_recorder.close()
-        if tf_live_process is not None:
-            # Tell the worker that the manifest is complete. This does not
-            # affect any tick of CARLA's driving loop.
-            (tf_shadow_recorder.run_dir / "producer_done").touch()
-            try:
-                worker_rc = tf_live_process.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                tf_live_process.terminate()
-                try:
-                    worker_rc = tf_live_process.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    tf_live_process.kill()
-                    worker_rc = tf_live_process.wait()
-            print(
-                f"[TF LIVE] worker exit={worker_rc}; "
-                f"log={tf_shadow_recorder.run_dir / 'tf_live_worker.log'}"
-            )
-        if tf_live_log is not None:
-            tf_live_log.close()
-        # Close camera publisher
+
+        # 2. Flush and close camera publisher.
         if rgb_publisher is not None:
             rgb_publisher.close()
 
@@ -871,6 +854,51 @@ def main():
                 f"[RGB STREAM] errors={rgb_publisher.errors}",
                 flush=True,
             )
+
+        # 3. Flush and close LiDAR publisher.
+        if lidar_publisher is not None:
+            lidar_publisher.close()
+
+            print(
+                f"[LIDAR STREAM] errors={lidar_publisher.errors}",
+                flush=True,
+            )
+
+        # 4. Signal that no new perception data will arrive.
+        if run_dir is not None:
+            done_path = run_dir / "producer_done"
+            done_path.touch()
+
+            print(
+                f"[PERCEPTION] Producer finished: {done_path}",
+                flush=True,
+            )
+
+        # 5. Allow the TransFuser worker to finish.
+        if tf_live_process is not None:
+            try:
+                worker_rc = tf_live_process.wait(timeout=5.0)
+
+            except subprocess.TimeoutExpired:
+                tf_live_process.terminate()
+
+                try:
+                    worker_rc = tf_live_process.wait(timeout=2.0)
+
+                except subprocess.TimeoutExpired:
+                    tf_live_process.kill()
+                    worker_rc = tf_live_process.wait()
+
+            print(
+                f"[TF LIVE] worker exit={worker_rc}; "
+                f"log={run_dir / 'tf_live_worker.log'}",
+                flush=True,
+            )
+
+        if tf_live_log is not None:
+            tf_live_log.close()
+
+        
         # Close camera
         if front_camera is not None:
             last_frame = front_camera.buffer.latest()
@@ -885,16 +913,10 @@ def main():
         # Close collision and lane sensors
         if event_sensors is not None:
             event_sensors.close()
-        # Close lidar publisher
-        if lidar_publisher is not None:
-            lidar_publisher.close()
-            print(
-                f"[LIDAR STREAM] errors={lidar_publisher.errors}",
-                flush=True,
-            )
         # Close lidar
         if semantic_lidar is not None:
             semantic_lidar.close()
+        # Destroy vehicle
         if vehicle is not None:
             try:
                 vehicle.apply_control(

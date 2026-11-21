@@ -12,6 +12,7 @@ from scripts.vlm_decision import (
 
 def follow_rgb(run_dir: Path):
     rgb_path = run_dir / "latest_rgb.bin"
+    done_path = run_dir / "producer_done"
     last_frame_id = -1
 
     while True:
