@@ -20,6 +20,10 @@ def follow_rgb(run_dir: Path):
         try:
             snapshot = read_rgb_snapshot(rgb_path)
         except FileNotFoundError:
+            if done_path.exists():
+                print("[QWEN] Producer finished; no RGB frames",
+                    flush=True,)
+                return
             time.sleep(0.05)
             continue
         # Ignore missing snapshots
@@ -68,7 +72,6 @@ def run_qwen_live(run_dir: Path, model_id: str):
     model, processor = load_qwen(model_id)
     from PIL import Image
     warmup_image = Image.new("RGB", (640, 360), (128, 128, 128))
-    frames = follow_rgb(run_dir)
     warmup_qwen(model, processor,warmup_image, runs=2)
     ready_path.touch()
     print("[QWEN READY]", flush=True)
