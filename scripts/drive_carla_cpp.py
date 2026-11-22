@@ -33,6 +33,7 @@ CARLA_MAP = os.environ.get("CARLA_MAP", "Town10_Opt")
 URBAN_SEED = int(os.environ.get("URBAN_SEED", "42"))
 # Const
 ROOT = Path(__file__).resolve().parents[1]
+CARLA_XODR_PATH = os.environ.get("CARLA_XODR_PATH", "").strip()
 
 DT = 0.05
 SIMULATION_STEPS = int(
@@ -73,16 +74,45 @@ USE_REAR_AXLE = os.environ.get(
 
 def main():
     client = connect_or_launch_carla()
-    # world = client.get_world()
-    world = client.load_world(
-        CARLA_MAP,
-        reset_settings=True,
-        map_layers=carla.MapLayer.NONE
-        # (
-        #     carla.MapLayer.Buildings
-        #     | carla.MapLayer.StreetLights
-        # ),
-    )
+
+    if CARLA_XODR_PATH:
+        xodr_path = Path(CARLA_XODR_PATH).expanduser()
+        if not xodr_path.is_absolute():
+            xodr_path = ROOT / xodr_path
+        if not xodr_path.is_file():
+            raise FileNotFoundError(xodr_path)
+        client.set_timeout(60.0)
+        parameters = carla.OpendriveGenerationParameters(
+            vertex_distance=2.0,
+            max_road_length=50.0,
+            wall_height=0.0,
+            additional_width=0.6,
+            smooth_junctions=True,
+            enable_mesh_visibility=True,
+        )
+        world = client.generate_opendrive_world(
+            xodr_path.read_text(encoding="utf-8"),
+            parameters,
+            reset_settings=True,
+        )
+        print(
+            f"[CARLA MAP] OpenDRIVE: {xodr_path.name}",
+            flush=True,
+        )
+    else:    
+        world = client.load_world(
+            CARLA_MAP,
+            reset_settings=True,
+            map_layers=carla.MapLayer.NONE
+            # (
+            #     carla.MapLayer.Buildings
+            #     | carla.MapLayer.StreetLights
+            # ),
+        )
+        print(
+            f"[CARLA MAP] Built-in: {CARLA_MAP}",
+            flush=True,
+        )
     world.set_weather(carla.WeatherParameters.ClearNoon)
 
     if world.get_settings().synchronous_mode:
