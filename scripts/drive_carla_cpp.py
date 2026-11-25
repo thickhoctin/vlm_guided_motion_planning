@@ -6,6 +6,7 @@ import time
 import json
 import sys
 import carla
+from collections import deque
 from scripts.route_planning import (
     route_length_m,
     cross_track_distance_m, 
@@ -70,7 +71,150 @@ USE_REAR_AXLE = os.environ.get(
     "USE_REAR_AXLE", "0"
 ) == "1"
 
+class PerceptionPipeline:
+    def __init__(self, world, vehicle, reference, run_dir, *, dt_s, rear_axle_offset_m, enable_tf=False):
+        self.world = world
+        self.vehicle = vehicle
+        self.run_dir = Path(run_dir)
 
+        self.front_camera = None
+        self.semantic_lidar = None
+        self.rgb_publisher = None
+        self.lidar_publisher = None
+        self.tf_recorder = None
+
+        self.last_rgb_frame = -1
+        self.last_lidar_frame = -1
+
+        self.pending_tf = deque(maxlen=64)
+        self.closed = False
+
+        self.run_dir.mkdir(
+            parents=True, exist_ok=True
+        )
+        try:
+            self.front_camera = FrontCamera(
+                world, vehicle, max_frames=64
+            )
+
+            self.semantic_lidar = SemanticLidar(
+                world, vehicle, max_frames=4
+            )
+
+            self.rgb_publisher = LatestRGBPublisher(
+                self.run_dir / "latest_rgb.bin"
+            )
+
+            self.lidar_publisher = LatestLidarPublisher(
+                self.run_dir / "latest_lidar.bin"
+            )
+
+            if enable_tf:
+                self.tf_recorder = TransfuserShadowRecorder(
+                    run_dir=self.run_dir,
+                    reference_route=reference,
+                    start_frame_id=world.get_snapshot().frame,
+                    sim_dt_s=dt_s,
+                    sample_every_frames=10,
+                    past_offset_frames=20,
+                    rear_axle_offset_m=rear_axle_offset_m,
+                )
+
+        except Exception:
+            self.close()
+            raise
+
+        print(
+            f"[PERCEPTION] Ready: {self.run_dir}",
+            flush=True,
+        )
+
+    def publish(self, snapshot):
+        frame_id = snapshot.frame
+
+        rgb = self.front_camera.buffer.latest()
+        lidar = self.semantic_lidar.buffer.latest()
+
+        if rgb is not None:
+            if self.last_rgb_frame < rgb.frame_id <= frame_id:
+                if self.rgb_publisher.publish(rgb):
+                    self.last_rgb_frame = rgb.frame_id
+
+        if lidar is not None:
+            if self.last_lidar_frame < lidar.frame_id <= frame_id:
+                if self.lidar_publisher.publish(lidar):
+                    self.last_lidar_frame = lidar.frame_id
+
+        if self.tf_recorder is None:
+            return
+
+        if self.tf_recorder.due(frame_id):
+            state = snapshot.find(self.vehicle.id)
+
+            if state is not None:
+                pose = state.get_transform()
+                velocity = state.get_velocity()
+
+                self.pending_tf.append({
+                    "frame_id": frame_id,
+                    "timestamp_s":
+                        snapshot.timestamp.elapsed_seconds,
+                    "actor_x_m": pose.location.x,
+                    "actor_y_m": pose.location.y,
+                    "yaw_deg": pose.rotation.yaw,
+                    "speed_mps": math.hypot(
+                        velocity.x,
+                        velocity.y,
+                    ),
+                })
+
+        if rgb is None:
+            return
+
+        while self.pending_tf:
+            observation = self.pending_tf[0]
+
+            if observation["frame_id"] > rgb.frame_id:
+                break
+
+            self.pending_tf.popleft()
+
+            status = self.tf_recorder.capture(
+                buffer=self.front_camera.buffer,
+                timeout_s=0.0,
+                **observation,
+            )
+
+            if status != "queued" and LOG_VERBOSE:
+                print(f"[TF SHADOW] {status}")
+
+    def close(self):
+        if self.closed:
+            return
+
+        self.closed = True
+
+        resources = (
+            self.tf_recorder,
+            self.rgb_publisher,
+            self.lidar_publisher,
+            self.front_camera,
+            self.semantic_lidar,
+        )
+
+        for resource in resources:
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception as exc:
+                    print(
+                        f"[PERCEPTION CLEANUP] {exc}",
+                        flush=True,
+                    )
+
+        (self.run_dir / "producer_done").touch()
+
+        print("[PERCEPTION] Finished", flush=True)
 
 def main():
     client = connect_or_launch_carla()
@@ -130,18 +274,12 @@ def main():
     vehicle = None
     settings_changed = False
 
-    front_camera = None
-    semantic_lidar = None
-    lidar_publisher = None
-    last_published_lidar_frame = -1
+    perception = None
     event_sensors = None
-    rgb_publisher = None
-    last_published_rgb_frame = -1
-    
+
     collision_count = 0
     lane_invasion_count = 0
 
-    tf_shadow_recorder = None
     tf_live_process = None
     tf_live_log = None
     run_dir = None
@@ -197,20 +335,20 @@ def main():
         vehicle.set_autopilot(False)
         update_spectator(world, vehicle)
 
-        # Init camera
-        if DASHBOARD:
-            front_camera = FrontCamera(
-                world,
-                vehicle,
-                max_frames=64,
-            )
-            print("[CAMERA] Persistent front camera attached")
-            semantic_lidar = SemanticLidar(
-                world,
-                vehicle,
-                max_frames=4,
-            )
-            print("[LIDAR] Semantic LiDAR attached", flush=True)
+        # # Init camera
+        # if DASHBOARD:
+        #     front_camera = FrontCamera(
+        #         world,
+        #         vehicle,
+        #         max_frames=64,
+        #     )
+        #     print("[CAMERA] Persistent front camera attached")
+        #     semantic_lidar = SemanticLidar(
+        #         world,
+        #         vehicle,
+        #         max_frames=4,
+        #     )
+        #     print("[LIDAR] Semantic LiDAR attached", flush=True)
 
         world.tick()
         geometry = read_vehicle_geometry(
@@ -285,35 +423,27 @@ def main():
 
             print(f"[RUN DIR] {run_dir}", flush=True)
 
-            # Stream camera and LiDAR data.
-            lidar_publisher = LatestLidarPublisher(
-                run_dir / "latest_lidar.bin"
-            )
-
-            rgb_publisher = LatestRGBPublisher(
-                run_dir / "latest_rgb.bin"
-            )
-
-            print(
-                f"[LIDAR STREAM] {lidar_publisher.path}",
-                flush=True,
-            )
-            print(
-                f"[RGB STREAM] {rgb_publisher.path}",
-                flush=True,
+            perception = PerceptionPipeline(
+                world=world,
+                vehicle=vehicle,
+                reference=reference,
+                run_dir=run_dir,
+                dt_s=DT,
+                rear_axle_offset_m=rear_axle_offset_m,
+                enable_tf=TF_SHADOW_LIVE,
             )
 
             # TransFuser: recording and live inference belong together.
             if TF_SHADOW_LIVE:
-                tf_shadow_recorder = TransfuserShadowRecorder(
-                    run_dir=run_dir,
-                    reference_route=reference,
-                    start_frame_id=world.get_snapshot().frame,
-                    sim_dt_s=DT,
-                    sample_every_frames=10,
-                    past_offset_frames=20,
-                    rear_axle_offset_m=rear_axle_offset_m,
-                )
+                # tf_shadow_recorder = TransfuserShadowRecorder(
+                #     run_dir=run_dir,
+                #     reference_route=reference,
+                #     start_frame_id=world.get_snapshot().frame,
+                #     sim_dt_s=DT,
+                #     sample_every_frames=10,
+                #     past_offset_frames=20,
+                #     rear_axle_offset_m=rear_axle_offset_m,
+                # )
 
                 raw_checkpoint = os.environ.get("TF_CHECKPOINT")
 
@@ -472,27 +602,8 @@ def main():
             control = pid_backend.run_step(TARGET_SPEED_MPS)
             vehicle.apply_control(control)
             driven_frame = world.tick()
-            # Lidar publisher
-            if lidar_publisher is not None and semantic_lidar is not None:
-                scan = semantic_lidar.buffer.latest()
-
-                if (
-                    scan is not None
-                    and scan.frame_id > last_published_lidar_frame
-                    and scan.frame_id <= driven_frame
-                ):
-                    if lidar_publisher.publish(scan):
-                        last_published_lidar_frame = scan.frame_id
-            # Camera publisher
-            if rgb_publisher is not None and front_camera is not None:
-                frame = front_camera.buffer.latest()
-
-                if (
-                    frame is not None
-                    and last_published_rgb_frame < frame.frame_id <= driven_frame
-                ):
-                    if rgb_publisher.publish(frame):
-                        last_published_rgb_frame = frame.frame_id
+            if perception is not None:
+                perception.publish(world.get_snapshot())
             # Draw only the upcoming urban reference route.
             if step % 10 == 0:
                 ego = vehicle.get_location()
@@ -552,35 +663,35 @@ def main():
 
                     if remaining_m <= 1e-4:
                         break
-            if (
-                tf_shadow_recorder is not None
-                and tf_shadow_recorder.due(driven_frame)
-            ):
-                snapshot = world.get_snapshot()
+            # if (
+            #     tf_shadow_recorder is not None
+            #     and tf_shadow_recorder.due(driven_frame)
+            # ):
+            #     snapshot = world.get_snapshot()
 
-                if snapshot.frame != driven_frame:
-                    print("[TF SHADOW] Skipped: frame mismatch")
-                else:
-                    ego_pose = vehicle.get_transform()
-                    ego_velocity = vehicle.get_velocity()
+            #     if snapshot.frame != driven_frame:
+            #         print("[TF SHADOW] Skipped: frame mismatch")
+            #     else:
+            #         ego_pose = vehicle.get_transform()
+            #         ego_velocity = vehicle.get_velocity()
 
-                    status = tf_shadow_recorder.capture(
-                        buffer=front_camera.buffer,
-                        frame_id=driven_frame,
-                        timestamp_s=snapshot.timestamp.elapsed_seconds,
-                        actor_x_m=ego_pose.location.x,
-                        actor_y_m=ego_pose.location.y,
-                        yaw_deg=ego_pose.rotation.yaw,
-                        speed_mps=math.hypot(
-                            ego_velocity.x,
-                            ego_velocity.y,
-                        ),
-                    )
-                    if status != "queued" and (LOG_VERBOSE or step % 100 == 0):
-                        print(
-                            f"[TF SHADOW] frame={driven_frame} "
-                            f"status={status}"
-                        )
+            #         status = tf_shadow_recorder.capture(
+            #             buffer=front_camera.buffer,
+            #             frame_id=driven_frame,
+            #             timestamp_s=snapshot.timestamp.elapsed_seconds,
+            #             actor_x_m=ego_pose.location.x,
+            #             actor_y_m=ego_pose.location.y,
+            #             yaw_deg=ego_pose.rotation.yaw,
+            #             speed_mps=math.hypot(
+            #                 ego_velocity.x,
+            #                 ego_velocity.y,
+            #             ),
+            #         )
+            #         if status != "queued" and (LOG_VERBOSE or step % 100 == 0):
+            #             print(
+            #                 f"[TF SHADOW] frame={driven_frame} "
+            #                 f"status={status}"
+            #             )
             # Visualize Transfuser prediction
             if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS and tf_shadow_recorder is not None and step % 10 ==0:
                 prediction_path = (
@@ -762,37 +873,8 @@ def main():
             time.sleep(STOP_DISPLAY_SECONDS)
 
     finally:
-        # 1. Finish writing TransFuser observations.
-        if tf_shadow_recorder is not None:
-            tf_shadow_recorder.close()
-
-        # 2. Flush and close camera publisher.
-        if rgb_publisher is not None:
-            rgb_publisher.close()
-
-            print(
-                f"[RGB STREAM] errors={rgb_publisher.errors}",
-                flush=True,
-            )
-
-        # 3. Flush and close LiDAR publisher.
-        if lidar_publisher is not None:
-            lidar_publisher.close()
-
-            print(
-                f"[LIDAR STREAM] errors={lidar_publisher.errors}",
-                flush=True,
-            )
-
-        # 4. Signal that no new perception data will arrive.
-        if run_dir is not None:
-            done_path = run_dir / "producer_done"
-            done_path.touch()
-
-            print(
-                f"[PERCEPTION] Producer finished: {done_path}",
-                flush=True,
-            )
+        if perception is not None:
+            perception.close()
 
         # 5. Allow the TransFuser worker to finish.
         if tf_live_process is not None:
@@ -819,23 +901,23 @@ def main():
             tf_live_log.close()
 
         
-        # Close camera
-        if front_camera is not None:
-            last_frame = front_camera.buffer.latest()
+        # # Close camera
+        # if front_camera is not None:
+        #     last_frame = front_camera.buffer.latest()
 
-            if last_frame is not None:
-                print(
-                    "[CAMERA] Last captured frame:",
-                    last_frame.frame_id,
-                )
+        #     if last_frame is not None:
+        #         print(
+        #             "[CAMERA] Last captured frame:",
+        #             last_frame.frame_id,
+        #         )
 
-            front_camera.close()
-        # Close collision and lane sensors
-        if event_sensors is not None:
-            event_sensors.close()
-        # Close lidar
-        if semantic_lidar is not None:
-            semantic_lidar.close()
+        #     front_camera.close()
+        # # Close collision and lane sensors
+        # if event_sensors is not None:
+        #     event_sensors.close()
+        # # Close lidar
+        # if semantic_lidar is not None:
+        #     semantic_lidar.close()
         # Destroy vehicle
         if vehicle is not None:
             try:
@@ -852,6 +934,69 @@ def main():
         
         print("Vehicle cleaned up; world settings restored.")
 
+def run_scenario_mode():
+    connect_or_launch_carla()
+
+    scenario_root = Path(
+        os.environ.get(
+            "SCENARIO_RUNNER_ROOT",
+            str(ROOT.parent / "scenario_runner"),
+        )
+    ).resolve()
+
+    run_dir = Path(
+        os.environ["SCENARIO_RUN_DIR"]
+    ).resolve()
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    command = [
+        sys.executable,
+        "-X", "faulthandler",
+        "-u",
+        str(scenario_root / "scenario_runner.py"),
+        "--host", os.environ.get("CARLA_HOST", "127.0.0.1"),
+        "--route", "srunner/data/routes_town10.xml",
+        "--route-id", "0",
+        "--agent", str(ROOT / "scripts/scenario_pid_agent.py"),
+        "--sync",
+        "--frameRate", "20",
+        "--trafficManagerSeed", "42",
+        "--timeout", "60",
+        "--output",
+        "--file",
+        "--json",
+        "--outputDir", str(run_dir),
+    ]
+
+    env = os.environ.copy()
+
+    env["SCENARIO_RUN_DIR"] = str(run_dir)
+
+    env["PYTHONPATH"] = os.pathsep.join([
+        str(ROOT),
+        str(scenario_root),
+        env.get("PYTHONPATH", ""),
+    ])
+
+    result = subprocess.run(
+        command,
+        cwd=scenario_root,
+        env=env,
+    )
+
+    print(f"[SCENARIO RUNNER] exit={result.returncode}")
+
+    return result.returncode
 
 if __name__ == "__main__":
-    main()
+    mode = os.environ.get("DRIVE_MODE", "standalone")
+
+    if mode == "scenario":
+        sys.exit(run_scenario_mode())
+
+    elif mode == "standalone":
+        main()
+
+    else:
+        raise ValueError(f"Unknown drive mode: {mode}")
