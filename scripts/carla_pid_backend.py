@@ -10,9 +10,18 @@ require separate validation.
 """
 
 import math
+from types import SimpleNamespace
 
 import carla
 from agents.navigation.local_planner import LocalPlanner
+from agents.navigation.controller import (
+    VehiclePIDController,
+)
+from scripts.transfuser_control import (
+    TrajectoryPoint,
+    estimate_tf_speed,
+    select_tf_target,
+)
 
 
 class CarlaPidBackend:
@@ -70,3 +79,72 @@ class CarlaPidBackend:
 
         self.planner.set_speed(target * 3.6)
         return self.planner.run_step(debug=False)
+
+class TransfuserPidBackend:
+    def __init__(self, vehicle, dt_s: float, *, max_speed_mps:float = 3.0, lookahead_m: float = 3.0):
+        if not math.isfinite(dt_s) or not math.isfinite(max_speed_mps) or not math.isfinite(lookahead_m):
+            raise ValueError("Non-finite TF parameters")
+        if dt_s <= 0.0 or max_speed_mps <= 0.0 or lookahead_m <= 0.0:
+            raise ValueError("Parameters must be positive")
+        self.vehicle = vehicle
+        self.max_speed_mps = max_speed_mps
+        self.lookahead_m = lookahead_m
+        self.controller = VehiclePIDController(
+            vehicle,
+            args_lateral={
+                "K_P":1.95,
+                "K_I":0.05,
+                "K_D":0.2,
+                "dt": dt_s
+            },
+            args_longitudinal={
+                "K_P":1.0,
+                "K_I":0.05,
+                "K_D":0.0,
+                "dt": dt_s
+            },
+        )
+    @staticmethod
+    def stop_control() -> carla.VehicleControl:
+        return carla.VehicleControl(
+            throttle=0.0,
+            brake=1.0,
+            steer=0.0,
+        )
+    def run_step(self, trajectory: list[TrajectoryPoint],) ->carla.VehicleControl:
+        try:
+            target_speed_mps = estimate_tf_speed(trajectory, max_speed_mps=self.max_speed_mps)
+        except ValueError:
+            return self.stop_control()
+        
+        if target_speed_mps <= 0.05:
+            return self.stop_control()
+        pose = self.vehicle.get_transform()
+        try:
+            target = select_tf_target(
+                trajectory, 
+                pose.location.x, 
+                pose.location.y, 
+                pose.rotation.yaw, 
+                lookahead_m=self.lookahead_m)
+        except ValueError:
+            return self.stop_control()
+        waypoint = SimpleNamespace(
+            transform=carla.Transform(
+                carla.Location(
+                    x=target.x_m,
+                    y=target.y_m,
+                    z=pose.location.z,
+                )
+            )
+        )
+        control = self.controller.run_step(
+            target_speed_mps * 3.6,
+            waypoint
+        )
+        if (control.throttle < 0.0 or control.throttle > 1.0 
+            or control.brake < 0.0 or control.brake > 1.0 
+            or control.steer < -1.0 or control.steer > 1.0
+            or not all(math.isfinite(v) for v in(control.throttle, control.brake, control.steer))):
+           return self.stop_control()
+        return control
