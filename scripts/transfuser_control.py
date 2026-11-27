@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 import math
 import time
+import json
+from pathlib import Path
 
 @dataclass(frozen=True)
 class TrajectoryPoint:
@@ -120,5 +122,32 @@ def select_tf_target(trajectory: list[TrajectoryPoint], ego_x_m:float, ego_y_m:f
     if last_forward is not None:
         return last_forward
     raise ValueError("No foward point exits")
+
+def read_tf_trajectory(prediction_path: Path, current_sim_time_s: float, current_frame_id:int, *, max_age_s: float = 10.0,) -> tuple[int, float, list[TrajectoryPoint]]:
+    try:
+        prediction = json.loads(
+            prediction_path.read_text(encoding="utf-8")
+        )
+        if type(prediction) is not dict:
+            raise ValueError("Prediction must be a dict")
+        frame_id = prediction["frame_id"]
+        if type(frame_id) is not int or frame_id < 0:
+            raise ValueError("Invalid frame id")
+        trajectory = decode_tf_trajectory(prediction, current_sim_time_s, max_age_s=max_age_s)
+        validate_tracking_trajectory(trajectory)
+        capture_time = float(prediction["capture_sim_time_s"])
+        age_s = current_sim_time_s - capture_time
+        return frame_id, age_s, trajectory
+
+    except FileNotFoundError as exc:
+        raise ValueError("Waiting for first prediction") from exc
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        OverflowError,
+    ) as exc:
+        raise ValueError(f"Invalid prediction: {exc}") from exc
 
     
