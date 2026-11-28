@@ -516,7 +516,7 @@ def main():
                 if tf_live_process.poll() is not None:
                     raise RuntimeError(
                         "TransFuser worker exited during startup. "
-                        f"Inspect {tf_shadow_recorder.run_dir / 'tf_live_worker.log'}"
+                        f"Inspect {run_dir / 'tf_live_worker.log'}"
                     )
             print(
                 f"[VIEW] Driving starts in {remaining}...",
@@ -693,9 +693,9 @@ def main():
             #                 f"status={status}"
             #             )
             # Visualize Transfuser prediction
-            if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS and tf_shadow_recorder is not None and step % 10 ==0:
+            if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS is not None and step % 10 ==0:
                 prediction_path = (
-                    tf_shadow_recorder.run_dir / "latest_prediction.json"
+                    perception.run_dir / "latest_prediction.json"
                 )
                 if prediction_path.is_file():
                     try:
@@ -912,9 +912,9 @@ def main():
         #         )
 
         #     front_camera.close()
-        # # Close collision and lane sensors
-        # if event_sensors is not None:
-        #     event_sensors.close()
+        # Close collision and lane sensors
+        if event_sensors is not None:
+            event_sensors.close()
         # # Close lidar
         # if semantic_lidar is not None:
         #     semantic_lidar.close()
