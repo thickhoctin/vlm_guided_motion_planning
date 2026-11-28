@@ -693,7 +693,7 @@ def main():
             #                 f"status={status}"
             #             )
             # Visualize Transfuser prediction
-            if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS is not None and step % 10 ==0:
+            if TF_SHADOW_LIVE and TF_DRAW_WAYPOINTS and perception is not None and step % 10 ==0:
                 prediction_path = (
                     perception.run_dir / "latest_prediction.json"
                 )
