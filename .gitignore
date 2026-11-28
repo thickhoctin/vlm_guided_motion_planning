@@ -99,3 +99,7 @@ Thumbs.db
 /scripts/benchmark*
 /scripts/integrate_carla_pid*
 /unsloth_compiled_cache/
+
+# Ignore everything in docs except img
+/docs/*
+!/docs/media/
