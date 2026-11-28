@@ -2,7 +2,7 @@
 
 An autonomous driving research prototype built in **C++20 and Python**, using CARLA to investigate the integration of learned motion planning, vision-language reasoning, and classical vehicle control.
 
-The project combines **TransFuser-K1** for trajectory prediction and **Qwen3.5-2B** for visual scene understanding. Both learned models have been integrated into a live shadow-mode pipeline, allowing their predictions to be inspected alongside a classical driving baseline before granting them control authority.
+The project combines **TransFuser-K1** for trajectory prediction and tuned **Qwen3.5-2B** for visual scene understanding. Both learned models have been integrated into a live shadow-mode pipeline, allowing their predictions to be inspected alongside a classical driving baseline before granting them control authority.
 
 **Current milestone:** Live TransFuser and Qwen-VL shadow inference implemented.  
 **Next milestone:** Camera calibration and input alignment with TransFuser's training sensor configuration.
