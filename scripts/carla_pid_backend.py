@@ -104,6 +104,9 @@ class TransfuserPidBackend:
                 "dt": dt_s
             },
         )
+        # Diagnostics
+        self.last_target_speed_mps = None
+        self.last_reason = "INITIALIZING"
     @staticmethod
     def stop_control() -> carla.VehicleControl:
         return carla.VehicleControl(
@@ -112,12 +115,16 @@ class TransfuserPidBackend:
             steer=0.0,
         )
     def run_step(self, trajectory: list[TrajectoryPoint],) ->carla.VehicleControl:
+        # Diagnotic
+        self.last_target_speed_mps = None
         try:
             target_speed_mps = estimate_tf_speed(trajectory, max_speed_mps=self.max_speed_mps)
         except ValueError:
+            self.last_reason = "INVALID_TRAJECTORY"
             return self.stop_control()
-        
+        self.last_target_speed_mps = target_speed_mps
         if target_speed_mps <= 0.05:
+            self.last_reason = "MODEL_STOP"
             return self.stop_control()
         pose = self.vehicle.get_transform()
         try:
@@ -128,6 +135,7 @@ class TransfuserPidBackend:
                 pose.rotation.yaw, 
                 lookahead_m=self.lookahead_m)
         except ValueError:
+            self.last_reason = "NO_FORWARD_TARGET"
             return self.stop_control()
         waypoint = SimpleNamespace(
             transform=carla.Transform(
@@ -143,8 +151,10 @@ class TransfuserPidBackend:
             waypoint
         )
         if (control.throttle < 0.0 or control.throttle > 1.0 
-            or control.brake < 0.0 or control.brake > 1.0 
-            or control.steer < -1.0 or control.steer > 1.0
-            or not all(math.isfinite(v) for v in(control.throttle, control.brake, control.steer))):
+        or control.brake < 0.0 or control.brake > 1.0 
+        or control.steer < -1.0 or control.steer > 1.0
+        or not all(math.isfinite(v) for v in(control.throttle, control.brake, control.steer))):
+           self.last_reason = "INVALID_CONTROL"
            return self.stop_control()
+        self.last_reason = "TRACKING"
         return control

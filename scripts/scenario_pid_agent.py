@@ -67,13 +67,23 @@ class ScenarioPidAgent(AutonomousAgent):
                 )
             return self.tf_backend.stop_control()
         control = self.tf_backend.run_step(trajectory)
+        # Diagnostic code
         if snapshot.frame % 20 == 0:
+            velocity = self.ego.get_velocity()
+
+            actual_speed = math.hypot(
+                velocity.x,
+                velocity.y,
+            )
+
             print(
                 f"[TF CONTROL] "
                 f"frame={snapshot.frame} "
                 f"prediction={frame_id} "
                 f"age={age_s:.3f}s "
-                f"points={len(trajectory)} "
+                f"actual_speed={actual_speed:.3f}m/s "
+                f"target_speed={self.tf_backend.last_target_speed_mps} "
+                f"reason={self.tf_backend.last_reason} "
                 f"throttle={control.throttle:.3f} "
                 f"brake={control.brake:.3f} "
                 f"steer={control.steer:.3f}",

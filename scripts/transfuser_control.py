@@ -73,7 +73,7 @@ def validate_tracking_trajectory(
             raise ValueError("Invalid timestamp")
         previous_time = point.time_from_now_s
 
-def estimate_tf_speed(trajectory: list[TrajectoryPoint], *, speed_window_s:float = 0.5, max_speed_mps:float = 3.0) -> float:
+def estimate_tf_speed(trajectory: list[TrajectoryPoint], *, speed_window_s:float = 3.0, max_speed_mps:float = 3.0) -> float:
     validate_tracking_trajectory(trajectory=trajectory)
     
     if not math.isfinite(speed_window_s) or not math.isfinite(max_speed_mps) or speed_window_s <= 0.0 or max_speed_mps <= 0.0:
@@ -123,7 +123,7 @@ def select_tf_target(trajectory: list[TrajectoryPoint], ego_x_m:float, ego_y_m:f
         return last_forward
     raise ValueError("No foward point exits")
 
-def read_tf_trajectory(prediction_path: Path, current_sim_time_s: float, current_frame_id:int, *, max_age_s: float = 10.0,) -> tuple[int, float, list[TrajectoryPoint]]:
+def read_tf_trajectory(prediction_path: Path, current_sim_time_s: float, current_frame_id:int, *, max_age_s: float = 1.0,) -> tuple[int, float, list[TrajectoryPoint]]:
     try:
         prediction = json.loads(
             prediction_path.read_text(encoding="utf-8")
@@ -133,6 +133,8 @@ def read_tf_trajectory(prediction_path: Path, current_sim_time_s: float, current
         frame_id = prediction["frame_id"]
         if type(frame_id) is not int or frame_id < 0:
             raise ValueError("Invalid frame id")
+        if frame_id > current_frame_id:
+            raise ValueError("Prediction frame is in the future")
         trajectory = decode_tf_trajectory(prediction, current_sim_time_s, max_age_s=max_age_s)
         validate_tracking_trajectory(trajectory)
         capture_time = float(prediction["capture_sim_time_s"])
