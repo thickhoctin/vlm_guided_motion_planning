@@ -1,0 +1,318 @@
+{
+ "clips": 37,
+ "lead_vehicle": {
+  "frames_with_lead": 2048,
+  "frames_clear": 181,
+  "frames_not_scored": 1272,
+  "recall": 0.88720703125,
+  "clear_frames_wrongly_flagged": 0.0718232044198895,
+  "precision": 0.992896174863388,
+  "distance_error_median": 0.04958234877841688,
+  "distance_error_p90": 0.1690391091017593,
+  "closing_speed_error_median_mps": 0.8442135639446651,
+  "by_range": {
+   "0-20 m": {
+    "frames": 777,
+    "found": 0.8996138996138996
+   },
+   "20-40 m": {
+    "frames": 972,
+    "found": 0.9362139917695473
+   },
+   "40-60 m": {
+    "frames": 299,
+    "found": 0.6956521739130435
+   },
+   "60-80 m": {
+    "frames": 120,
+    "found": 0.5
+   }
+  }
+ },
+ "warnings": {
+  "minutes": 5.819083450003679,
+  "events": 6,
+  "events_warned": 6,
+  "median_lead_time_s": 0.24999800000000505,
+  "warnings": 29,
+  "warnings_confirmed": 29,
+  "warnings_radar_unsure": 0,
+  "warnings_false": 0
+ },
+ "listing": [
+  {
+   "type": "warning",
+   "clip": "2/b0c9d2329ad1606b|2018-09-21--09-50-40/35",
+   "frame": 830,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.333922067676968,
+   "camera_ttc": 2.7664795458206246
+  },
+  {
+   "type": "warning",
+   "clip": "2/b0c9d2329ad1606b|2018-10-22--11-21-08/40",
+   "frame": 334,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.8580910360689886,
+   "camera_ttc": 1.7236465149533062
+  },
+  {
+   "type": "warning",
+   "clip": "2/b0c9d2329ad1606b|2018-11-03--15-05-15/5",
+   "frame": 406,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.700379109773205,
+   "camera_ttc": 1.9508426020081504
+  },
+  {
+   "type": "warning",
+   "clip": "2/b0c9d2329ad1606b|2018-11-03--15-05-15/5",
+   "frame": 772,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.1611269749299487,
+   "camera_ttc": 2.6697308694993493
+  },
+  {
+   "type": "warning",
+   "clip": "4/99c94dc769b5d96e|2018-06-27--15-03-44/74",
+   "frame": 234,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.367251681331239,
+   "camera_ttc": 2.6479291112919965
+  },
+  {
+   "type": "warning",
+   "clip": "4/99c94dc769b5d96e|2018-07-02--09-20-11/39",
+   "frame": 1034,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.922065840391859,
+   "camera_ttc": 2.2080718312490646
+  },
+  {
+   "type": "event",
+   "clip": "5/99c94dc769b5d96e|2018-07-05--16-30-16/19",
+   "frame": 598,
+   "min_radar_ttc": 2.506606569934671,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "5/99c94dc769b5d96e|2018-07-05--16-30-16/19",
+   "frame": 584,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.506606569934671,
+   "camera_ttc": 2.2440458139020567
+  },
+  {
+   "type": "event",
+   "clip": "5/99c94dc769b5d96e|2018-07-05--20-49-41/1",
+   "frame": 516,
+   "min_radar_ttc": 2.0745716380588832,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "5/99c94dc769b5d96e|2018-07-05--20-49-41/1",
+   "frame": 512,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.0745716380588832,
+   "camera_ttc": 2.814350414834421
+  },
+  {
+   "type": "warning",
+   "clip": "5/99c94dc769b5d96e|2018-07-06--18-18-36/16",
+   "frame": 428,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.3161717085303617,
+   "camera_ttc": 2.8057816913261653
+  },
+  {
+   "type": "warning",
+   "clip": "6/99c94dc769b5d96e|2018-07-11--18-22-01/25",
+   "frame": 880,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.4868158196012904,
+   "camera_ttc": 2.9822033112336803
+  },
+  {
+   "type": "warning",
+   "clip": "6/99c94dc769b5d96e|2018-07-11--18-22-01/8",
+   "frame": 516,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.455992280509641,
+   "camera_ttc": 2.4871566792638853
+  },
+  {
+   "type": "warning",
+   "clip": "7/99c94dc769b5d96e|2018-07-19--15-34-31/8",
+   "frame": 244,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.152712848153616,
+   "camera_ttc": 2.73030733176056
+  },
+  {
+   "type": "warning",
+   "clip": "7/99c94dc769b5d96e|2018-07-20--16-07-46/15",
+   "frame": 166,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.7199837629292474,
+   "camera_ttc": 2.1872161853212613
+  },
+  {
+   "type": "warning",
+   "clip": "7/99c94dc769b5d96e|2018-07-23--09-23-24/39",
+   "frame": 190,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.2141017399431995,
+   "camera_ttc": 2.465485132317628
+  },
+  {
+   "type": "warning",
+   "clip": "7/99c94dc769b5d96e|2018-07-23--09-23-24/39",
+   "frame": 248,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.034876967784024,
+   "camera_ttc": 2.306119095972863
+  },
+  {
+   "type": "warning",
+   "clip": "8/99c94dc769b5d96e|2018-08-08--11-11-16/37",
+   "frame": 296,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.359178592957193,
+   "camera_ttc": 2.4078692400189636
+  },
+  {
+   "type": "event",
+   "clip": "8/99c94dc769b5d96e|2018-09-12--22-04-39/22",
+   "frame": 302,
+   "min_radar_ttc": 2.5250224664259933,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "8/99c94dc769b5d96e|2018-09-12--22-04-39/22",
+   "frame": 330,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.5250224664259933,
+   "camera_ttc": 1.956927393597917
+  },
+  {
+   "type": "warning",
+   "clip": "8/99c94dc769b5d96e|2018-09-12--22-04-39/22",
+   "frame": 356,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.5564135264302554,
+   "camera_ttc": 2.8491446959075777
+  },
+  {
+   "type": "warning",
+   "clip": "8/99c94dc769b5d96e|2018-10-06--10-19-44/5",
+   "frame": 1038,
+   "verdict": "confirmed",
+   "min_radar_ttc": 4.425296221114234,
+   "camera_ttc": 2.0555659500305326
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-12--20-13-54/13",
+   "frame": 144,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.600548476837298,
+   "camera_ttc": 2.2430162159690616
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-12--20-13-54/13",
+   "frame": 186,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.5856625575684062,
+   "camera_ttc": 2.054927747105632
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-16--21-16-47/3",
+   "frame": 296,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.1219075193322503,
+   "camera_ttc": 2.1008118149965003
+  },
+  {
+   "type": "event",
+   "clip": "10/99c94dc769b5d96e|2018-11-07--10-06-00/31",
+   "frame": 370,
+   "min_radar_ttc": 1.7889695749964318,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-07--10-06-00/31",
+   "frame": 356,
+   "verdict": "confirmed",
+   "min_radar_ttc": 1.7889695749964318,
+   "camera_ttc": 1.9618892484704036
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-08--08-43-22/46",
+   "frame": 692,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.4881208757986544,
+   "camera_ttc": 2.7746755748638807
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-08--08-43-22/51",
+   "frame": 246,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.424685666560432,
+   "camera_ttc": 2.2255405590893997
+  },
+  {
+   "type": "event",
+   "clip": "10/99c94dc769b5d96e|2018-11-08--08-43-22/51",
+   "frame": 464,
+   "min_radar_ttc": 2.8678268736080694,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-08--08-43-22/51",
+   "frame": 464,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.8678268736080694,
+   "camera_ttc": 2.3006429815990903
+  },
+  {
+   "type": "event",
+   "clip": "10/99c94dc769b5d96e|2018-11-13--10-09-22/49",
+   "frame": 1152,
+   "min_radar_ttc": 2.68252314358705,
+   "warned": true
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-13--10-09-22/49",
+   "frame": 1146,
+   "verdict": "confirmed",
+   "min_radar_ttc": 2.68252314358705,
+   "camera_ttc": 2.1571169075757193
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-13--10-09-22/50",
+   "frame": 276,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.7702321795767224,
+   "camera_ttc": 2.901683522667633
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-13--21-14-19/3",
+   "frame": 642,
+   "verdict": "confirmed",
+   "min_radar_ttc": 3.192723574682911,
+   "camera_ttc": 2.316111420989441
+  }
+ ]
+}

@@ -19,6 +19,14 @@ This project explores a modular architecture in which classical control provides
 
 The longer-term objective is to investigate a hybrid planning system in which learned trajectory proposals and high-level VLM reasoning are subject to explicit, independently validated constraints. -->
 
+## Car-ahead warning on real dashcam video
+
+A camera-only forward collision warning, tested on real driving with the car's radar as the answer key. It finds the vehicle in the lane in 92% of frames up to 60 m, with a median distance error of 5%. It still gives too many false warnings to be a product. See [results, limits and how to run it](forward_warning/README.md).
+
+<p align="center">
+  <img src="docs/media/car_ahead_warning.gif" alt="Car-ahead warning on real dashcam video">
+</p>
+
 ## System architecture
 
 ```mermaid

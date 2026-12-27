@@ -1,0 +1,116 @@
+{
+ "clips": 72,
+ "lead_vehicle": {
+  "frames_with_lead": 7802,
+  "frames_clear": 4724,
+  "frames_not_scored": 9072,
+  "recall": 0.9192514739810305,
+  "clear_frames_wrongly_flagged": 0.026672311600338696,
+  "precision": 0.9827349958892847,
+  "distance_error_median": 0.052579637995100334,
+  "distance_error_p90": 0.17822163282005274,
+  "closing_speed_error_median_mps": 1.3437531002003964,
+  "by_range": {
+   "0-20 m": {
+    "frames": 535,
+    "found": 0.9794392523364486
+   },
+   "20-40 m": {
+    "frames": 2904,
+    "found": 0.9449035812672176
+   },
+   "40-60 m": {
+    "frames": 4363,
+    "found": 0.8947971579188632
+   },
+   "60-80 m": {
+    "frames": 3047,
+    "found": 0.5680997702658352
+   }
+  }
+ },
+ "warnings": {
+  "minutes": 35.87949631666259,
+  "events": 0,
+  "events_warned": 0,
+  "median_lead_time_s": null,
+  "warnings": 9,
+  "warnings_confirmed": 1,
+  "warnings_radar_unsure": 4,
+  "warnings_false": 4
+ },
+ "listing": [
+  {
+   "type": "warning",
+   "clip": "2/b0c9d2329ad1606b|2018-10-09--15-48-37/11",
+   "frame": 50,
+   "verdict": "false",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 2.3404189330502625
+  },
+  {
+   "type": "warning",
+   "clip": "4/99c94dc769b5d96e|2018-06-25--21-14-19/11",
+   "frame": 478,
+   "verdict": "radar_unsure",
+   "min_radar_ttc": 5.2879690673419955,
+   "camera_ttc": 2.542319666412364
+  },
+  {
+   "type": "warning",
+   "clip": "6/99c94dc769b5d96e|2018-07-11--18-22-01/17",
+   "frame": 596,
+   "verdict": "radar_unsure",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 2.4000487753863116
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-16--21-16-47/4",
+   "frame": 526,
+   "verdict": "confirmed",
+   "min_radar_ttc": 4.202038263349297,
+   "camera_ttc": 2.098568861948562
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-25--20-55-47/9",
+   "frame": 264,
+   "verdict": "false",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 2.847022019241395
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-25--20-55-47/9",
+   "frame": 308,
+   "verdict": "false",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 1.3811858632847756
+  },
+  {
+   "type": "warning",
+   "clip": "9/99c94dc769b5d96e|2018-10-25--20-55-47/9",
+   "frame": 364,
+   "verdict": "false",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 1.5617206442650513
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-16--15-11-03/5",
+   "frame": 1158,
+   "verdict": "radar_unsure",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 2.6351998448282044
+  },
+  {
+   "type": "warning",
+   "clip": "10/99c94dc769b5d96e|2018-11-09--20-49-26/3",
+   "frame": 358,
+   "verdict": "radar_unsure",
+   "min_radar_ttc": Infinity,
+   "camera_ttc": 2.92743634786948
+  }
+ ]
+}
