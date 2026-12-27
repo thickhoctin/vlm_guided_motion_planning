@@ -103,3 +103,6 @@ Thumbs.db
 # Ignore everything in docs except img
 /docs/*
 !/docs/media/
+# Car-ahead warning: keep its tests, not the downloaded model
+!/tests/test_forward_warning.py
+/forward_warning/models/
